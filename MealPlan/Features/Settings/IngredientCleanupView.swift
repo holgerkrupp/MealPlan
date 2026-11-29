@@ -16,11 +16,14 @@ struct IngredientCleanupView: View {
 private struct IngredientCleanupContent: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var context
-    @Query private var ingredients: [Ingredient]
 
+    private let householdID: UUID?
+    @State private var groupPlans: [IngredientCleanupGroupPlan] = []
+    @State private var groupPlanTask: Task<Void, Never>?
+    @State private var selectedGroupPlan: IngredientCleanupGroupPlan?
     @State private var selectedSuggestion: IngredientCleanupSuggestion?
     @State private var pendingDeletion: IngredientCleanupSuggestion?
-    @State private var pendingBatchSuggestions: [IngredientCleanupSuggestion]?
+    @State private var pendingBatchPlans: [IngredientCleanupGroupPlan]?
     @State private var showingBatchConfirmation = false
     @State private var showingDeleteConfirmation = false
     @State private var showingBatchError = false
@@ -30,31 +33,18 @@ private struct IngredientCleanupContent: View {
     @State private var isAuditingRecipeIngredients = false
 
     init(householdID: UUID?) {
-        let scopedHouseholdID = householdID ?? UUID()
-        _ingredients = Query(FetchDescriptor<Ingredient>(
-            predicate: #Predicate { $0.household?.uuid == scopedHouseholdID },
-            sortBy: [SortDescriptor(\Ingredient.name)]
-        ))
-    }
-
-    private var suggestions: [IngredientCleanupSuggestion] {
-        // Reading the query keeps this view invalidated after a merge or a
-        // rejection, while the active household remains the source of truth.
-        _ = ingredients.count
-        return IngredientCleanupService.suggestions(in: appState.currentHousehold)
-    }
-
-    private var batchSuggestions: [IngredientCleanupSuggestion] {
-        var seenDuplicateIDs = Set<UUID>()
-        return IngredientCleanupService.highConfidenceNonConflicting(in: appState.currentHousehold)
-            .filter { seenDuplicateIDs.insert($0.duplicate.uuid).inserted }
+        self.householdID = householdID
     }
 
     private var batchActionTitle: String {
-        let count = (pendingBatchSuggestions ?? batchSuggestions).count
+        let count = (pendingBatchPlans ?? automaticPlans).reduce(0) { $0 + $1.automaticMergeCount }
         return count == 1
             ? String(localized: "Merge 1 duplicate")
             : String(localized: "Merge \(count) duplicates")
+    }
+
+    private var automaticPlans: [IngredientCleanupGroupPlan] {
+        groupPlans.filter { !$0.automaticMergeUUIDs.isEmpty && $0.reviewUUIDs.isEmpty }
     }
 
     private var canEditIngredients: Bool {
@@ -63,53 +53,33 @@ private struct IngredientCleanupContent: View {
     }
 
     var body: some View {
-        let suggestions = suggestions
-        let batchSuggestions = self.batchSuggestions
         List {
             integritySection
 
-            if suggestions.isEmpty {
+            if groupPlans.isEmpty {
                 ContentUnavailableView(
                     String(localized: "No possible duplicates"),
                     systemImage: "checkmark.circle",
                     description: Text("New uncertain matches will appear here after an import or recipe edit.")
                 )
             } else {
-                ForEach(Dictionary(grouping: suggestions, by: { IngredientMatching.key(for: $0.duplicate.name) }).keys.sorted(), id: \.self) { nameKey in
-                    Section {
-                        ForEach(Dictionary(grouping: suggestions, by: { IngredientMatching.key(for: $0.duplicate.name) })[nameKey] ?? []) { suggestion in
-                            Button { selectedSuggestion = suggestion } label: {
-                                suggestionRow(suggestion)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityHint(String(localized: "Opens ingredient cleanup details"))
-                            .swipeActions(edge: .trailing) {
-                                if canEditIngredients {
-                                    Button(String(localized: "Delete"), systemImage: "trash", role: .destructive) {
-                                        requestDelete(suggestion)
-                                    }
-                                }
-                            }
-                            .contextMenu {
-                                if canEditIngredients {
-                                    Button(String(localized: "Delete"), systemImage: "trash", role: .destructive) {
-                                        requestDelete(suggestion)
-                                    }
-                                }
-                            }
+                Section(String(localized: "Duplicate groups")) {
+                    ForEach(groupPlans) { plan in
+                        Button { selectedGroupPlan = plan } label: {
+                            groupRow(plan)
                         }
-                    } header: {
-                        Text(nameKey.capitalized)
+                        .buttonStyle(.plain)
+                        .accessibilityHint(String(localized: "Opens the ingredient group for review"))
                     }
                 }
             }
         }
         .navigationTitle(String(localized: "Ingredient Cleanup"))
         .toolbar {
-            if !batchSuggestions.isEmpty && canEditIngredients {
+            if !automaticPlans.isEmpty && canEditIngredients {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        pendingBatchSuggestions = batchSuggestions
+                        pendingBatchPlans = automaticPlans
                         showingBatchConfirmation = true
                     } label: {
                         Label(String(localized: "Merge clear matches"), systemImage: "checkmark.seal")
@@ -117,6 +87,20 @@ private struct IngredientCleanupContent: View {
                     .accessibilityHint(String(localized: "Merges exact and high-confidence suggestions without metadata conflicts"))
                 }
             }
+        }
+        .task(id: householdID) { scheduleGroupPlanRefresh() }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave, object: context)) { _ in
+            scheduleGroupPlanRefresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mealPlanDataDidChange)) { _ in
+            scheduleGroupPlanRefresh()
+        }
+        .onDisappear { groupPlanTask?.cancel() }
+        .sheet(item: $selectedGroupPlan) { plan in
+            NavigationStack {
+                IngredientCleanupGroupDetailView(plan: plan)
+            }
+            .dismissesOnOutsideClick()
         }
         .sheet(item: $selectedSuggestion) { suggestion in
             NavigationStack {
@@ -136,7 +120,7 @@ private struct IngredientCleanupContent: View {
             titleVisibility: .visible
         ) {
             Button(batchActionTitle) { mergeBatch() }
-            Button(String(localized: "Cancel"), role: .cancel) { pendingBatchSuggestions = nil }
+            Button(String(localized: "Cancel"), role: .cancel) { pendingBatchPlans = nil }
         } message: {
             Text("Only exact or high-confidence suggestions with matching category, aisle, pantry, nutrition, and stock data will be merged. You can undo the last merge from the Edit menu.")
         }
@@ -340,6 +324,64 @@ private struct IngredientCleanupContent: View {
         return suggestion.match.reasons.map(reasonName).joined(separator: ", ")
     }
 
+    private func groupRow(_ plan: IngredientCleanupGroupPlan) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Label("\(plan.displayName) (\(plan.entryCount) entries)", systemImage: "square.stack.3d.up")
+                    .font(.headline)
+                Spacer()
+                if plan.reviewUUIDs.isEmpty {
+                    Text(String(localized: "Ready"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.green)
+                } else {
+                    Text(String(localized: "Review"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                }
+            }
+            if plan.reviewUUIDs.isEmpty {
+                Text("\(plan.automaticMergeCount) duplicates can merge automatically")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if plan.hasStockConflict {
+                Text("Review \(plan.reviewCount) stock conflict")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Review \(plan.reviewCount) catalogue conflict")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+
+    private func scheduleGroupPlanRefresh() {
+        groupPlanTask?.cancel()
+        guard let householdID else {
+            groupPlans = []
+            return
+        }
+        groupPlanTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled,
+                  appState.currentHousehold?.uuid == householdID,
+                  let household = appState.currentHousehold else { return }
+            let snapshot = IngredientCleanupService.snapshots(in: household)
+            let plans = await Task.detached {
+                IngredientCleanupPlanner.makePlans(from: snapshot)
+            }.value
+            guard !Task.isCancelled, appState.currentHousehold?.uuid == householdID else { return }
+            groupPlans = IngredientCleanupService.reviewGroupPlans(in: household, exactPlans: plans)
+        }
+    }
+
     private var deleteConfirmationTitle: String {
         guard let pendingDeletion else { return String(localized: "Delete ingredient?") }
         return String(localized: "Delete \(pendingDeletion.duplicate.name)?")
@@ -427,13 +469,11 @@ private struct IngredientCleanupContent: View {
 
     private func mergeBatch() {
         guard canEditIngredients else { return }
-        let candidates = pendingBatchSuggestions ?? batchSuggestions
-        pendingBatchSuggestions = nil
+        let plans = pendingBatchPlans ?? automaticPlans
+        pendingBatchPlans = nil
+        guard let household = appState.currentHousehold else { return }
         do {
-            for suggestion in candidates {
-                try IngredientCleanupService.merge(suggestion, context: context)
-            }
-            try context.save()
+            _ = try IngredientCleanupService.merge(plans, in: household, context: context)
             let undo = context.undoManager
             appState.offerUndo(String(localized: "Ingredients merged")) {
                 undo?.undo()
@@ -442,6 +482,148 @@ private struct IngredientCleanupContent: View {
         } catch {
             batchErrorMessage = error.localizedDescription
             showingBatchError = true
+        }
+    }
+}
+
+@MainActor
+private struct IngredientCleanupGroupDetailView: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+
+    let plan: IngredientCleanupGroupPlan
+    @State private var selectedSuggestion: IngredientCleanupSuggestion?
+    @State private var showingMergeConfirmation = false
+    @State private var errorMessage: String?
+
+    private var household: Household? { appState.currentHousehold }
+    private var entries: [Ingredient] {
+        guard let household else { return [] }
+        let ids = Set(plan.duplicateUUIDs + [plan.canonicalUUID])
+        return (household.ingredients ?? [])
+            .filter { ids.contains($0.uuid) }
+            .sorted { $0.uuid.uuidString < $1.uuid.uuidString }
+    }
+
+    private var canonical: Ingredient? {
+        entries.first { $0.uuid == plan.canonicalUUID }
+    }
+
+    private var canEdit: Bool {
+        appState.collaboration.canEdit
+            && HouseholdMutationAuthorization.canMutate(household: household)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent(String(localized: "Entries"), value: "\(plan.entryCount)")
+                if let canonical {
+                    LabeledContent(String(localized: "Canonical row"), value: canonical.name)
+                }
+                if plan.reviewUUIDs.isEmpty {
+                    Label(String(localized: "Safe to merge as one group"), systemImage: "checkmark.circle")
+                        .foregroundStyle(.green)
+                } else if plan.hasStockConflict {
+                    Label(String(localized: "Multiple rows have meaningful pantry data"), systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                } else {
+                    Label(String(localized: "Catalogue differences need review"), systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                }
+            } header: {
+                Text(String(localized: "Duplicate group"))
+            }
+
+            Section(String(localized: "Ingredient rows")) {
+                ForEach(entries) { ingredient in
+                    Button {
+                        guard let canonical, canonical !== ingredient else { return }
+                        let match = IngredientMatching.result(for: ingredient.name, in: [canonical])
+                        selectedSuggestion = IngredientCleanupSuggestion(canonical: canonical, duplicate: ingredient, match: match)
+                    } label: {
+                        ingredientRow(ingredient)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if plan.reviewUUIDs.isEmpty && plan.automaticMergeCount > 0 {
+                Section {
+                    Button {
+                        showingMergeConfirmation = true
+                    } label: {
+                        Label(String(localized: "Merge \(plan.automaticMergeCount) duplicates"), systemImage: "arrow.triangle.merge")
+                    }
+                    .disabled(!canEdit)
+                } footer: {
+                    Text("Recipe links, shopping items, aliases, the stocked row, and staple flags are preserved. The merge is undoable.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(plan.displayName)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(String(localized: "Done")) { dismiss() }
+            }
+        }
+        .sheet(item: $selectedSuggestion) { suggestion in
+            NavigationStack { IngredientCleanupDetailView(suggestion: suggestion) }
+                .dismissesOnOutsideClick()
+        }
+        .confirmationDialog(String(localized: "Merge ingredient group?"), isPresented: $showingMergeConfirmation, titleVisibility: .visible) {
+            Button(String(localized: "Merge")) { merge() }
+            Button(String(localized: "Cancel"), role: .cancel) {}
+        } message: {
+            Text(String(localized: "The \(plan.automaticMergeCount) duplicate rows will be repointed to \(plan.displayName) and removed."))
+        }
+        .alert(String(localized: "Couldn’t finish cleanup"), isPresented: Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button(String(localized: "OK"), role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private func ingredientRow(_ ingredient: Ingredient) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ingredient.name)
+                    .font(.subheadline.weight(ingredient.uuid == plan.canonicalUUID ? .semibold : .regular))
+                Text(ingredient.inventoryMode.localizedName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if ingredient.uuid == plan.canonicalUUID {
+                Text(String(localized: "Keep"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if plan.automaticMergeUUIDs.contains(ingredient.uuid) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            } else {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func merge() {
+        guard canEdit, let household else { return }
+        do {
+            _ = try IngredientCleanupService.merge([plan], in: household, context: context)
+            let undo = context.undoManager
+            appState.offerUndo(String(localized: "Ingredients merged")) {
+                undo?.undo()
+                try? context.save()
+            }
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 }

@@ -149,6 +149,7 @@ enum IngredientMergeService {
         into canonical: Ingredient,
         canonicalName: String? = nil,
         stockChoices: IngredientStockMergeChoices? = nil,
+        savesChanges: Bool = true,
         context: ModelContext
     ) throws {
         guard duplicate !== canonical else { throw IngredientMergeError.sameIngredient }
@@ -243,11 +244,10 @@ enum IngredientMergeService {
             household.ingredientMergeAuditTrail = trail
         }
 
-        // A single store save makes the repointing and deletion atomic from
-        // the user's point of view: a failure leaves the durable graph as it
-        // was before the confirmed merge.
         context.delete(duplicate)
-        try context.save()
+        // Callers performing a group merge can defer this save until all
+        // members have been repointed, keeping the operation one transaction.
+        if savesChanges { try context.save() }
         IngredientIntegrityDiagnostics.record(.mergeCompleted, detail: "relationships=\(audit?.dishIngredientUUIDs.count ?? 0)")
     }
 

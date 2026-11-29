@@ -205,6 +205,138 @@ extension Array where Element == Dish {
     }
 }
 
+/// The small, value-only input used by the cleanup planner. Keeping SwiftData
+/// models out of the planner makes grouping deterministic and lets callers
+/// compute a complete snapshot away from a SwiftUI render pass.
+struct IngredientCleanupEntrySnapshot: Equatable, Sendable {
+    let uuid: UUID
+    let name: String
+    let key: String
+    let hasApprovedMarker: Bool
+    let modifiedAt: Date
+    let usageCount: Int
+    let categoryRaw: String
+    let aisle: String
+    let isPantryStaple: Bool
+    let nutritionSignature: String
+    let hasInventory: Bool
+    let rejectedMatchKeys: Set<String>
+}
+
+enum IngredientCleanupGroupReviewReason: String, Sendable, Equatable {
+    case stockConflict
+    case catalogueConflict
+    case explicitlySeparate
+}
+
+/// A stable group-level result. The UI can render this without traversing
+/// recipe, shopping-list, or matcher relationships for every row.
+struct IngredientCleanupGroupPlan: Identifiable, Equatable, Sendable {
+    let id: String
+    let displayName: String
+    let entryCount: Int
+    let canonicalUUID: UUID
+    let duplicateUUIDs: [UUID]
+    let automaticMergeUUIDs: [UUID]
+    let reviewUUIDs: [UUID]
+    let reviewReasons: [IngredientCleanupGroupReviewReason]
+
+    var automaticMergeCount: Int { automaticMergeUUIDs.count }
+    var reviewCount: Int { reviewUUIDs.count }
+    var hasStockConflict: Bool { reviewReasons.contains(.stockConflict) }
+}
+
+enum IngredientCleanupPlanner {
+    static func makePlans(
+        from entries: [IngredientCleanupEntrySnapshot]
+    ) -> [IngredientCleanupGroupPlan] {
+        let groups = Dictionary(grouping: entries.filter { !$0.key.isEmpty }, by: \.key)
+            .filter { $0.value.count > 1 }
+
+        return groups.keys.sorted().compactMap { key in
+            guard let group = groups[key]?.sorted(by: stableOrder) else { return nil }
+            guard let canonical = canonical(in: group) else { return nil }
+            let duplicates = group.filter { $0.uuid != canonical.uuid }
+            let stockCount = group.filter(\.hasInventory).count
+            let explicitlySeparate = containsExplicitSeparation(in: group)
+            var reasons: [IngredientCleanupGroupReviewReason] = []
+            if stockCount > 1 { reasons.append(.stockConflict) }
+            if explicitlySeparate { reasons.append(.explicitlySeparate) }
+
+            var automatic: [UUID] = []
+            var review: [UUID] = []
+            for duplicate in duplicates {
+                let catalogueConflict = !metadataMatches(canonical, duplicate)
+                if catalogueConflict && !reasons.contains(.catalogueConflict) {
+                    reasons.append(.catalogueConflict)
+                }
+                let safe = stockCount <= 1
+                    && !explicitlySeparate
+                    && !catalogueConflict
+                    && (!duplicate.hasInventory || canonical.hasInventory)
+                if safe {
+                    automatic.append(duplicate.uuid)
+                } else {
+                    review.append(duplicate.uuid)
+                }
+            }
+
+            // A stock conflict is a group decision, not a series of pairwise
+            // decisions. Keep every non-canonical row visible for review.
+            if stockCount > 1 {
+                automatic.removeAll()
+                review = duplicates.map(\.uuid)
+            }
+            return IngredientCleanupGroupPlan(
+                id: key,
+                displayName: canonical.name,
+                entryCount: group.count,
+                canonicalUUID: canonical.uuid,
+                duplicateUUIDs: duplicates.map(\.uuid),
+                automaticMergeUUIDs: automatic,
+                reviewUUIDs: review,
+                reviewReasons: reasons
+            )
+        }
+    }
+
+    private static func stableOrder(_ lhs: IngredientCleanupEntrySnapshot, _ rhs: IngredientCleanupEntrySnapshot) -> Bool {
+        if lhs.hasApprovedMarker != rhs.hasApprovedMarker { return !lhs.hasApprovedMarker }
+        if lhs.modifiedAt != rhs.modifiedAt { return lhs.modifiedAt < rhs.modifiedAt }
+        if lhs.usageCount != rhs.usageCount { return lhs.usageCount > rhs.usageCount }
+        return lhs.uuid.uuidString < rhs.uuid.uuidString
+    }
+
+    private static func canonical(in group: [IngredientCleanupEntrySnapshot]) -> IngredientCleanupEntrySnapshot? {
+        if let stocked = group.filter(\.hasInventory).sorted(by: stableOrder).first, group.filter(\.hasInventory).count == 1 {
+            return stocked
+        }
+        return group.sorted(by: stableOrder).first
+    }
+
+    private static func metadataMatches(_ lhs: IngredientCleanupEntrySnapshot, _ rhs: IngredientCleanupEntrySnapshot) -> Bool {
+        lhs.categoryRaw == rhs.categoryRaw
+            && lhs.aisle == rhs.aisle
+            && lhs.nutritionSignature == rhs.nutritionSignature
+    }
+
+    private static func containsExplicitSeparation(in group: [IngredientCleanupEntrySnapshot]) -> Bool {
+        for (index, first) in group.enumerated() {
+            for second in group.dropFirst(index + 1) {
+                let firstKey = IngredientMatching.key(for: first.name)
+                let secondKey = IngredientMatching.key(for: second.name)
+                if first.rejectedMatchKeys.contains(Ingredient.normalize(second.name))
+                    || first.rejectedMatchKeys.contains(secondKey)
+                    || second.rejectedMatchKeys.contains(Ingredient.normalize(first.name))
+                    || second.rejectedMatchKeys.contains(firstKey) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+}
+
 /// Finds catalogue-wide duplicate candidates and applies a confirmed choice.
 ///
 /// Pending suggestions from imports are included even when the current
@@ -213,41 +345,134 @@ extension Array where Element == Dish {
 /// older app versions or backups that never queued a suggestion.
 @MainActor
 enum IngredientCleanupService {
+    static func snapshots(in household: Household?) -> [IngredientCleanupEntrySnapshot] {
+        guard let household else { return [] }
+        return (household.ingredients ?? []).map { ingredient in
+            let energy = ingredient.nutritionEnergyKcal.map { String($0) } ?? ""
+            let protein = ingredient.nutritionProteinGrams.map { String($0) } ?? ""
+            let carbs = ingredient.nutritionCarbGrams.map { String($0) } ?? ""
+            let fat = ingredient.nutritionFatGrams.map { String($0) } ?? ""
+            let nutrition = [energy, protein, carbs,
+                             fat, ingredient.nutritionReferenceRaw ?? "",
+                             ingredient.nutritionSourceRaw ?? ""].joined(separator: "|")
+            return IngredientCleanupEntrySnapshot(
+                uuid: ingredient.uuid,
+                name: ingredient.name,
+                key: automaticDuplicateKey(for: ingredient.name),
+                hasApprovedMarker: hasApprovedTrailingMarker(ingredient.name),
+                modifiedAt: ingredient.modifiedAt,
+                usageCount: (ingredient.dishIngredients ?? []).count + (ingredient.shoppingItems ?? []).count,
+                categoryRaw: ingredient.categoryRaw,
+                aisle: normalizedAisle(ingredient),
+                isPantryStaple: ingredient.isPantryStaple,
+                nutritionSignature: nutrition,
+                hasInventory: IngredientStockMerge.hasData(ingredient),
+                rejectedMatchKeys: Set(ingredient.rejectedMatchKeys)
+            )
+        }
+    }
+
+    static func groupPlans(in household: Household?) -> [IngredientCleanupGroupPlan] {
+        IngredientCleanupPlanner.makePlans(from: snapshots(in: household))
+    }
+
+    /// Adds the older fuzzy/known-vocabulary candidates to the value-only
+    /// exact-group snapshot for the review screen. Automatic maintenance does
+    /// not call this path, so fuzzy matching never becomes unattended cleanup.
+    static func reviewGroupPlans(
+        in household: Household?,
+        exactPlans: [IngredientCleanupGroupPlan]
+    ) -> [IngredientCleanupGroupPlan] {
+        guard let household else { return exactPlans }
+        var result = exactPlans
+        for suggestion in suggestions(in: household) {
+            let isAlreadyCovered = exactPlans.contains { plan in
+                let ids = Set(plan.duplicateUUIDs + [plan.canonicalUUID])
+                return ids.contains(suggestion.canonical.uuid) && ids.contains(suggestion.duplicate.uuid)
+            }
+            guard !isAlreadyCovered else { continue }
+            result.append(IngredientCleanupGroupPlan(
+                id: "review-\(suggestion.id)",
+                displayName: suggestion.canonical.name,
+                entryCount: 2,
+                canonicalUUID: suggestion.canonical.uuid,
+                duplicateUUIDs: [suggestion.duplicate.uuid],
+                automaticMergeUUIDs: [],
+                reviewUUIDs: [suggestion.duplicate.uuid],
+                reviewReasons: [.catalogueConflict]
+            ))
+        }
+        return result.sorted {
+            if $0.id.hasPrefix("review-") != $1.id.hasPrefix("review-") {
+                return !$0.id.hasPrefix("review-")
+            }
+            return $0.id < $1.id
+        }
+    }
+
+    /// Commits a reviewed set of safe groups in one transaction. The plan is
+    /// revalidated against live SwiftData objects immediately before mutation,
+    /// so a stale UI snapshot cannot delete a newly changed row.
+    @discardableResult
+    static func merge(
+        _ plans: [IngredientCleanupGroupPlan],
+        in household: Household,
+        context: ModelContext
+    ) throws -> Int {
+        guard !plans.isEmpty,
+              HouseholdMutationAuthorization.canMutate(household: household) else { return 0 }
+        let ingredientsByID = Dictionary(uniqueKeysWithValues: (household.ingredients ?? []).map { ($0.uuid, $0) })
+        var mergedCount = 0
+        try context.transaction {
+            for plan in plans where plan.reviewUUIDs.isEmpty {
+                guard let canonical = ingredientsByID[plan.canonicalUUID],
+                      canonical.household === household else { continue }
+                for duplicateID in plan.automaticMergeUUIDs {
+                    guard let duplicate = ingredientsByID[duplicateID],
+                          duplicate.household === household,
+                          (household.ingredients ?? []).contains(where: { $0 === duplicate }),
+                          canAutomaticallyMerge(duplicate, into: canonical, household: household)
+                    else { continue }
+                    let suggestion = IngredientCleanupSuggestion(
+                        canonical: canonical,
+                        duplicate: duplicate,
+                        match: IngredientMatching.result(for: duplicate.name, in: [canonical])
+                    )
+                    try merge(suggestion, savesChanges: false, context: context)
+                    mergedCount += 1
+                }
+            }
+            if mergedCount > 0 { try context.save() }
+        }
+        return mergedCount
+    }
+
     /// Quietly merges only catalogue duplicates whose names are identical
     /// after the app's conservative normalization, or differ by one trailing
     /// source marker (`*`). This deliberately does not use the fuzzy or
     /// multilingual matcher: uncertain equivalences remain visible for review.
     ///
-    /// Each merge is saved by `IngredientMergeService`, so a failure or
-    /// cancellation can be retried safely on the next maintenance pass.
+    /// The pass uses one transaction/save for all selected rows, so a failure
+    /// leaves the catalogue ready for a later retry.
     @discardableResult
     static func reconcileObviousDuplicates(
         in household: Household?,
         context: ModelContext,
         limit: Int = 20
     ) throws -> Int {
-        guard let household, limit > 0 else { return 0 }
-        let ingredients = (household.ingredients ?? []).sorted { $0.uuid.uuidString < $1.uuid.uuidString }
-        let groups = Dictionary(grouping: ingredients) { automaticDuplicateKey(for: $0.name) }
-            .filter { !$0.key.isEmpty && $0.value.count > 1 }
-
+        guard let household, limit > 0,
+              HouseholdMutationAuthorization.canMutate(household: household) else { return 0 }
+        let ingredientsByID = Dictionary(uniqueKeysWithValues: (household.ingredients ?? []).map { ($0.uuid, $0) })
+        let plans = groupPlans(in: household)
         var mergedCount = 0
-        for key in groups.keys.sorted() {
+        try context.transaction {
+        for plan in plans {
             guard mergedCount < limit else { break }
-            let group = groups[key] ?? []
-            guard !containsExplicitSeparation(in: group, household: household) else { continue }
-            // Prefer the unmarked spelling; UUID breaks ties identically on
-            // every device, including exact-name groups with equal timestamps.
-            let ordered = group.sorted { lhs, rhs in
-                let lhsMarked = hasApprovedTrailingMarker(lhs.name)
-                let rhsMarked = hasApprovedTrailingMarker(rhs.name)
-                if lhsMarked != rhsMarked { return !lhsMarked }
-                return lhs.uuid.uuidString < rhs.uuid.uuidString
-            }
-            guard let canonical = ordered.first else { continue }
-
-            for duplicate in ordered.dropFirst() {
+            guard plan.reviewUUIDs.isEmpty,
+                  let canonical = ingredientsByID[plan.canonicalUUID] else { continue }
+            for duplicateID in plan.automaticMergeUUIDs {
                 guard mergedCount < limit else { break }
+                guard let duplicate = ingredientsByID[duplicateID] else { continue }
                 guard (household.ingredients ?? []).contains(where: { $0 === duplicate }),
                       canAutomaticallyMerge(duplicate, into: canonical, household: household)
                 else { continue }
@@ -258,9 +483,11 @@ enum IngredientCleanupService {
                     duplicate: duplicate,
                     match: match
                 )
-                try merge(suggestion, context: context)
+                try merge(suggestion, savesChanges: false, context: context)
                 mergedCount += 1
             }
+        }
+            if mergedCount > 0 { try context.save() }
         }
         return mergedCount
     }
@@ -388,6 +615,7 @@ enum IngredientCleanupService {
         _ suggestion: IngredientCleanupSuggestion,
         canonicalName: String? = nil,
         stockChoices: IngredientStockMergeChoices? = nil,
+        savesChanges: Bool = true,
         context: ModelContext
     ) throws -> Ingredient {
         try IngredientMergeService.merge(
@@ -395,6 +623,7 @@ enum IngredientCleanupService {
             into: suggestion.canonical,
             canonicalName: canonicalName,
             stockChoices: stockChoices,
+            savesChanges: savesChanges,
             context: context
         )
         return suggestion.canonical
@@ -454,19 +683,19 @@ enum IngredientCleanupService {
             $0.kind == .keepSeparate && $0.applies(to: firstKey, and: secondKey)
         }) else { return false }
 
-        // Preserve curated catalogue distinctions for human review.
+        // Preserve curated catalogue distinctions for human review. Pantry
+        // status is intentionally excluded: the merge path ORs that flag so a
+        // stocked row cannot lose the household's staple intent.
         guard canonical.category == duplicate.category,
               normalizedAisle(canonical) == normalizedAisle(duplicate),
-              canonical.isPantryStaple == duplicate.isPantryStaple,
               canonical.nutritionFacts == duplicate.nutritionFacts,
               canonical.nutritionReference == duplicate.nutritionReference,
               canonical.nutritionSourceRaw == duplicate.nutritionSourceRaw
         else { return false }
 
-        // Any inventory state deserves explicit review. Even one populated
-        // row may represent an independently tracked purchase or expiry, and
-        // the cleanup pass must never choose how that stock is consolidated.
-        return !IngredientStockMerge.hasData(canonical) && !IngredientStockMerge.hasData(duplicate)
+        // One meaningful inventory row is safe: it becomes the canonical
+        // owner. A duplicate with inventory is never silently discarded.
+        return !IngredientStockMerge.hasData(duplicate)
     }
 
     private static func containsExplicitSeparation(in ingredients: [Ingredient], household: Household) -> Bool {

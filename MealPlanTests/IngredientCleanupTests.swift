@@ -166,7 +166,7 @@ struct IngredientCleanupTests {
         #expect(try IngredientCleanupService.reconcileObviousDuplicates(in: household, context: context) == 0)
     }
 
-    @Test func automaticReconciliationLeavesSeparateMetadataAndInventoryForReview() throws {
+    @Test func automaticReconciliationLeavesConflictsForReviewButUsesSoleStockOwner() throws {
         let (container, storeDirectory) = try makeTestModelContainer()
         defer { try? FileManager.default.removeItem(at: storeDirectory) }
         let context = container.mainContext
@@ -204,10 +204,97 @@ struct IngredientCleanupTests {
         context.insert(household)
         try context.save()
 
-        #expect(try IngredientCleanupService.reconcileObviousDuplicates(in: household, context: context) == 0)
-        #expect((household.ingredients ?? []).count == 10)
+        #expect(try IngredientCleanupService.reconcileObviousDuplicates(in: household, context: context) == 1)
+        #expect((household.ingredients ?? []).count == 9)
         #expect(stockCanonical.inventoryQuantity?.value == 1)
         #expect(stockDuplicate.inventoryQuantity?.value == 2)
+        #expect((household.ingredients ?? []).contains(where: { $0 === stockDuplicate }))
+    }
+
+    @Test func exactGroupUsesSoleStockOwnerPreservesLinksAndIsIdempotent() throws {
+        let (container, storeDirectory) = try makeTestModelContainer()
+        defer { try? FileManager.default.removeItem(at: storeDirectory) }
+        let context = container.mainContext
+        let household = Household(name: "Home")
+        let stocked = Ingredient(name: "Butter")
+        stocked.uuid = UUID(uuidString: "00000000-0000-0000-0000-000000000101")!
+        stocked.inventoryMode = .out
+        stocked.inventoryNote = "Buy unsalted"
+        let duplicateNames = ["butter", "Butter*", "BUTTER"]
+        let duplicates = duplicateNames.enumerated().map { index, name in
+            let ingredient = Ingredient(name: name)
+            ingredient.uuid = UUID(uuidString: "00000000-0000-0000-0000-00000000010\(index + 2)")!
+            ingredient.isPantryStaple = true
+            return ingredient
+        }
+        let dish = Dish(name: "Butter toast")
+        let line = DishIngredient(canonicalValue: 125, dimension: .mass, displayUnit: "g", rawText: "Butter* 125 g")
+        line.dish = dish
+        line.ingredient = duplicates[1]
+        dish.ingredients = [line]
+        let item = ShoppingListItem(name: "Butter*", isManual: true)
+        item.canonicalValue = 125
+        item.canonicalDimensionRaw = QuantityDimension.mass.rawValue
+        item.displayText = "125 g"
+        item.ingredient = duplicates[1]
+        item.household = household
+
+        household.ingredients = [duplicates[2], stocked, duplicates[0], duplicates[1]]
+        household.dishes = [dish]
+        stocked.household = household
+        for ingredient in duplicates { ingredient.household = household }
+        dish.household = household
+        context.insert(household)
+        for ingredient in household.ingredients ?? [] { context.insert(ingredient) }
+        context.insert(dish)
+        context.insert(line)
+        context.insert(item)
+        try context.save()
+
+        let plans = IngredientCleanupService.groupPlans(in: household)
+        let plan = try #require(plans.first)
+        #expect(plan.canonicalUUID == stocked.uuid)
+        #expect(plan.automaticMergeCount == 3)
+        #expect(plan.reviewUUIDs.isEmpty)
+
+        #expect(try IngredientCleanupService.reconcileObviousDuplicates(in: household, context: context) == 3)
+        #expect((household.ingredients ?? []).count == 1)
+        #expect((household.ingredients ?? []).first?.uuid == stocked.uuid)
+        #expect(stocked.inventoryMode == .out)
+        #expect(stocked.inventoryNote == "Buy unsalted")
+        #expect(stocked.isPantryStaple)
+        #expect(line.ingredient === stocked)
+        #expect(item.ingredient === stocked)
+        #expect(item.canonicalValue == 125)
+        #expect(try IngredientCleanupService.reconcileObviousDuplicates(in: household, context: context) == 0)
+        #expect(stocked.uuid == UUID(uuidString: "00000000-0000-0000-0000-000000000101")!)
+    }
+
+    @Test func multipleStockRowsProduceOneReviewGroupAndDoNotMerge() throws {
+        let (container, storeDirectory) = try makeTestModelContainer()
+        defer { try? FileManager.default.removeItem(at: storeDirectory) }
+        let context = container.mainContext
+        let household = Household(name: "Home")
+        let first = Ingredient(name: "Flour")
+        let second = Ingredient(name: "flour")
+        first.inventoryMode = .have
+        second.inventoryMode = .low
+        first.modifiedAt = Date(timeIntervalSince1970: 1)
+        second.modifiedAt = Date(timeIntervalSince1970: 2)
+        household.ingredients = [second, first]
+        first.household = household
+        second.household = household
+        context.insert(household)
+        context.insert(first)
+        context.insert(second)
+        try context.save()
+
+        let plan = try #require(IngredientCleanupService.groupPlans(in: household).first)
+        #expect(plan.hasStockConflict)
+        #expect(plan.reviewUUIDs.count == 1)
+        #expect(plan.automaticMergeUUIDs.isEmpty)
+        #expect(try IngredientCleanupService.reconcileObviousDuplicates(in: household, context: context) == 0)
+        #expect((household.ingredients ?? []).count == 2)
     }
 
     @Test func confirmedDeleteKeepsRecipeAndShoppingValuesButUnlinksThem() throws {
