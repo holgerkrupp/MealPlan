@@ -168,6 +168,9 @@ private struct CalendarHomeContent: View {
         .navigationTitle(AppSection.plan.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        // Keep the native Today/More toolbar items, but let the calendar show
+        // through the navigation-bar background as the plan scrolls.
+        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         #endif
         // The only place the Plan toolbar is composed: one More menu, plus the
         // dish-list toggle as its own button so it never ends up in overflow.
