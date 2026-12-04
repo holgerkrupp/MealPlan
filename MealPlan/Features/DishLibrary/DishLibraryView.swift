@@ -1412,13 +1412,10 @@ private enum DishLibraryVariantGrouping {
         let groupIDs = Array(Set(filteredDishes.compactMap(\.variantGroupID)))
         guard !groupIDs.isEmpty else { return [:] }
 
-        let missingGroupID = UUID()
-        let descriptor = FetchDescriptor<Dish>(
-            predicate: #Predicate {
-                groupIDs.contains($0.variantGroupID ?? missingGroupID)
-                    && $0.household?.uuid == householdID
-            },
-            sortBy: DishLibrarySort.descriptors(for: filter.sort)
+        let descriptor = DishLibraryVariantMembers.descriptor(
+            groupIDs: groupIDs,
+            householdID: householdID,
+            sort: filter.sort
         )
         guard let orderedMembers = try? context.fetch(descriptor) else { return [:] }
 
@@ -1445,6 +1442,28 @@ private enum DishLibraryVariantGrouping {
                 members: DishVariants.sorted(membersInStoreOrder)
             )
         }
+    }
+}
+
+enum DishLibraryVariantMembers {
+    /// Every dish of the household that belongs to one of `groupIDs`.
+    ///
+    /// Must stay translatable to SQL: a nil-coalesce inside `contains`
+    /// (`groupIDs.contains($0.variantGroupID ?? fallback)`) compiles but makes
+    /// Core Data's SQL generator throw an Objective-C exception at fetch time,
+    /// which `try?` cannot catch (build 100 crash in the recipe library).
+    static func descriptor(
+        groupIDs: [UUID],
+        householdID: UUID,
+        sort: DishFilter.Sort
+    ) -> FetchDescriptor<Dish> {
+        FetchDescriptor<Dish>(
+            predicate: #Predicate { dish in
+                dish.household?.uuid == householdID
+                    && dish.variantGroupID.flatMap { groupIDs.contains($0) } == true
+            },
+            sortBy: DishLibrarySort.descriptors(for: sort)
+        )
     }
 }
 
