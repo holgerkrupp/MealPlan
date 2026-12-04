@@ -203,7 +203,7 @@ struct MealPlanCalendarEventSchemaEntity: IndexedEntity {
                 predicate: #Predicate { $0.skipped == false },
                 sortBy: [SortDescriptor(\.date), SortDescriptor(\.sortIndex)]
             ))
-            let meals = Dictionary(uniqueKeysWithValues: MealPlanIntentStore.mealTypes().map { ($0.key, $0) })
+            let meals = Dictionary(MealPlanIntentStore.mealTypes().map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
             return entries.map { MealPlanCalendarEventSchemaEntity(entry: $0, meal: meals[$0.mealKey]) }
         }
 

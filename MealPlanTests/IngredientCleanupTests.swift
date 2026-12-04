@@ -349,4 +349,87 @@ struct IngredientCleanupTests {
         #expect(item.displayText == "125 g")
         #expect(item.isChecked)
     }
+
+    // MARK: #182 — rows sharing one uuid (a synced record applied twice)
+
+    /// Builds a household whose catalogue holds two rows with one uuid plus a
+    /// genuine exact duplicate, each linked from a recipe line.
+    private func makeHouseholdWithSameUUIDRows(context: ModelContext) throws
+        -> (household: Household, lines: [DishIngredient])
+    {
+        let sharedID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        let household = Household(name: "Home")
+        let first = Ingredient(name: "Butter")
+        first.uuid = sharedID
+        let twin = Ingredient(name: "Butter")
+        twin.uuid = sharedID
+        let exactDuplicate = Ingredient(name: "butter")
+        exactDuplicate.uuid = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+        let dish = Dish(name: "Butter toast")
+        var lines: [DishIngredient] = []
+        for ingredient in [first, twin, exactDuplicate] {
+            let line = DishIngredient(rawText: "10 g \(ingredient.name)")
+            line.dish = dish
+            line.ingredient = ingredient
+            lines.append(line)
+        }
+        dish.ingredients = lines
+        household.ingredients = [first, twin, exactDuplicate]
+        household.dishes = [dish]
+        for ingredient in household.ingredients ?? [] {
+            ingredient.household = household
+            context.insert(ingredient)
+        }
+        dish.household = household
+        context.insert(household)
+        context.insert(dish)
+        lines.forEach { context.insert($0) }
+        try context.save()
+        return (household, lines)
+    }
+
+    private func expectRecipeLinksIntact(_ lines: [DishIngredient], in household: Household) {
+        let catalogue = household.ingredients ?? []
+        for line in lines {
+            let linked = line.ingredient
+            #expect(linked != nil)
+            #expect(catalogue.contains(where: { $0 === linked }))
+            #expect(line.rawText?.hasPrefix("10 g ") == true)
+        }
+    }
+
+    @Test func automaticReconciliationToleratesRowsSharingOneUUID() throws {
+        let (container, storeDirectory) = try makeTestModelContainer()
+        defer { try? FileManager.default.removeItem(at: storeDirectory) }
+        let context = container.mainContext
+        let (household, lines) = try makeHouseholdWithSameUUIDRows(context: context)
+
+        // Build 94 trapped here in Dictionary(uniqueKeysWithValues:).
+        let merged = try IngredientCleanupService.reconcileObviousDuplicates(in: household, context: context)
+        #expect(merged >= 1)
+        #expect((household.ingredients ?? []).count == 3 - merged)
+        expectRecipeLinksIntact(lines, in: household)
+
+        // Repeated passes (the app reruns this after every save) stay safe.
+        for _ in 0..<3 {
+            _ = try IngredientCleanupService.reconcileObviousDuplicates(in: household, context: context)
+        }
+        #expect(!(household.ingredients ?? []).isEmpty)
+        expectRecipeLinksIntact(lines, in: household)
+        #expect(lines.allSatisfy { $0.dish != nil })
+    }
+
+    @Test func reviewedMergeToleratesRowsSharingOneUUID() throws {
+        let (container, storeDirectory) = try makeTestModelContainer()
+        defer { try? FileManager.default.removeItem(at: storeDirectory) }
+        let context = container.mainContext
+        let (household, lines) = try makeHouseholdWithSameUUIDRows(context: context)
+
+        let plans = IngredientCleanupService.groupPlans(in: household)
+        _ = try IngredientCleanupService.merge(plans, in: household, context: context)
+        _ = try IngredientCleanupService.merge(plans, in: household, context: context)
+
+        #expect(!(household.ingredients ?? []).isEmpty)
+        expectRecipeLinksIntact(lines, in: household)
+    }
 }

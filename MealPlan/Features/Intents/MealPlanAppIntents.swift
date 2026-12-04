@@ -358,7 +358,7 @@ struct GetMealPlanIntent: AppIntent {
             return .result(value: "", dialog: "\(answer)")
         }
 
-        let mealNames = Dictionary(uniqueKeysWithValues: MealPlanIntentStore.mealTypes().map { ($0.key, $0.name) })
+        let mealNames = Dictionary(MealPlanIntentStore.mealTypes().map { ($0.key, $0.name) }, uniquingKeysWith: { first, _ in first })
         let text = MealPlanIntentResolver.formattedPlan(entries, meals: mealNames)
         return .result(value: text, dialog: "\(text)")
     }
@@ -382,7 +382,7 @@ struct ThisWeekPlanIntent: AppIntent {
         guard !entries.isEmpty else {
             return .result(value: "", dialog: "Nothing is planned for this week yet.")
         }
-        let mealNames = Dictionary(uniqueKeysWithValues: MealPlanIntentStore.mealTypes().map { ($0.key, $0.name) })
+        let mealNames = Dictionary(MealPlanIntentStore.mealTypes().map { ($0.key, $0.name) }, uniquingKeysWith: { first, _ in first })
         let text = MealPlanIntentResolver.formattedPlan(entries, meals: mealNames)
         return .result(value: text, dialog: "\(text)")
     }

@@ -421,7 +421,9 @@ enum IngredientCleanupService {
     ) throws -> Int {
         guard !plans.isEmpty,
               HouseholdMutationAuthorization.canMutate(household: household) else { return 0 }
-        let ingredientsByID = Dictionary(uniqueKeysWithValues: (household.ingredients ?? []).map { ($0.uuid, $0) })
+        // Synced rows have no unique constraint: a record applied twice can leave
+        // two rows with one uuid. Keep the first instead of trapping (#182).
+        let ingredientsByID = Dictionary((household.ingredients ?? []).map { ($0.uuid, $0) }, uniquingKeysWith: { first, _ in first })
         var mergedCount = 0
         try context.transaction {
             for plan in plans where plan.reviewUUIDs.isEmpty {
@@ -462,7 +464,9 @@ enum IngredientCleanupService {
     ) throws -> Int {
         guard let household, limit > 0,
               HouseholdMutationAuthorization.canMutate(household: household) else { return 0 }
-        let ingredientsByID = Dictionary(uniqueKeysWithValues: (household.ingredients ?? []).map { ($0.uuid, $0) })
+        // Synced rows have no unique constraint: a record applied twice can leave
+        // two rows with one uuid. Keep the first instead of trapping (#182).
+        let ingredientsByID = Dictionary((household.ingredients ?? []).map { ($0.uuid, $0) }, uniquingKeysWith: { first, _ in first })
         let plans = groupPlans(in: household)
         var mergedCount = 0
         try context.transaction {

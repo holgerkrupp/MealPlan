@@ -59,7 +59,8 @@ enum MealPlanBackupSync {
 
         // MARK: Ingredients (keyed by normalized name — there is no per-line uuid)
 
-        var ingredients = Dictionary(uniqueKeysWithValues: (household.ingredients ?? []).map { ($0.normalizedName, $0) })
+        // Two catalogue rows can share a normalized name; keep the first (#182).
+        var ingredients = Dictionary((household.ingredients ?? []).map { ($0.normalizedName, $0) }, uniquingKeysWith: { first, _ in first })
         for stored in backup.ingredients {
             let model = ingredients[stored.normalizedName] ?? {
                 let m = Ingredient(name: stored.name, category: IngredientCategory(rawValue: stored.categoryRaw) ?? .other)

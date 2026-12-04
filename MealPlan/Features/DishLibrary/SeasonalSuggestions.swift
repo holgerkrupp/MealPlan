@@ -122,7 +122,7 @@ struct SeasonalSuggestionsStrip: View {
             }
         ))) ?? []
         guard !Task.isCancelled else { return }
-        let dishesByID = Dictionary(uniqueKeysWithValues: fetched.map { ($0.uuid, $0) })
+        let dishesByID = Dictionary(fetched.map { ($0.uuid, $0) }, uniquingKeysWith: { first, _ in first })
         suggestions = suggestionIDs.compactMap { dishesByID[$0] }
     }
 }

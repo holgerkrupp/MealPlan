@@ -742,7 +742,8 @@ enum IngredientIntegrityRepairService {
         context: ModelContext
     ) throws -> IngredientIntegrityRepairResult {
         var result = IngredientIntegrityRepairResult()
-        let byID = Dictionary(uniqueKeysWithValues: (household.ingredients ?? []).map { ($0.uuid, $0) })
+        // Same-uuid rows can exist after sync; keep the first (#182).
+        let byID = Dictionary((household.ingredients ?? []).map { ($0.uuid, $0) }, uniquingKeysWith: { first, _ in first })
         let undo = context.undoManager
         var didBeginUndoGroup = false
         do {

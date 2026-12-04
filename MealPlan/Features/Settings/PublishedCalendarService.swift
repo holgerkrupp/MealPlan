@@ -52,7 +52,8 @@ enum PublishedCalendarService {
             entries = entries.filter { $0.household?.uuid == household.uuid }
         }
         let mealsByKey = Dictionary(
-            uniqueKeysWithValues: ((try? context.fetch(FetchDescriptor<MealType>())) ?? []).map { ($0.key, $0) }
+            ((try? context.fetch(FetchDescriptor<MealType>())) ?? []).map { ($0.key, $0) },
+            uniquingKeysWith: { first, _ in first }
         )
         return (entries, mealsByKey)
     }
