@@ -47,14 +47,18 @@ enum SharedStore {
     /// URL of the shared SQLite store inside the App Group container. Falls
     /// back to the app's own Application Support directory if the group isn't
     /// available (e.g. entitlement not yet provisioned).
-    static var storeURL: URL {
+    ///
+    /// Resolved once per process so the preflight, a retry and SwiftData all
+    /// address the same file even if the group lookup were to change later.
+    static let storeURL: URL = {
         if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
             return group.appending(path: "MealPlan.sqlite")
         }
+        logger.fault("App Group container unavailable; using the app's own Application Support store")
         let support = URL.applicationSupportDirectory
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         return support.appending(path: "MealPlan.sqlite")
-    }
+    }()
 
     /// Build the container. `cloudKit` is true only for the main app.
     /// Safe to call from any thread — no `mainContext` access here.
@@ -173,6 +177,10 @@ enum SharedStore {
         LenientSecureUnarchiveTransformer.register()
         let schema = makeSchema()
         let repair = StoreUUIDRepair.repairMissingUUIDs(at: storeURL, logger: logger)
+        // The app owns creating the store. A widget that is refreshed before
+        // the app's first launch shows its empty state instead of letting
+        // SwiftData create the file from a short-lived extension process.
+        guard repair != .storeMissing else { return nil }
         guard mayOpenStore(after: repair) else {
             logger.warning("Widget store open deferred after UUID repair result: \(String(describing: repair), privacy: .public)")
             return nil

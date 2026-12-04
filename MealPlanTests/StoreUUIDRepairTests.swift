@@ -99,6 +99,77 @@ struct StoreUUIDRepairTests {
         #expect(try uuidCount(in: url, where: "IS NULL") == 0)
     }
 
+    /// #183: a WAL-mode store without its `-wal` (as left by a restore or a
+    /// device transfer) opens read-only, then fails the first query with
+    /// SQLITE_CANTOPEN. The sidecar recheck must open it without changing it.
+    @Test func walModeStoreWithoutSidecarsPassesPreflightUnchanged() throws {
+        let (url, directory) = try makeWALStoreWithoutSidecars(nullRows: 0, rows: 3)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let before = try Data(contentsOf: url)
+
+        let outcome = StoreUUIDRepair.repairMissingUUIDs(at: url, logger: logger)
+
+        #expect(outcome == .healthy)
+        #expect(!outcome.didAcquireWriteTransaction)
+        #expect(try Data(contentsOf: url) == before)
+        #expect(try uuidCount(in: url, where: "IS NOT NULL") == 3)
+    }
+
+    @Test func walModeStoreWithoutSidecarsStillRepairsNullUUIDs() throws {
+        let (url, directory) = try makeWALStoreWithoutSidecars(nullRows: 2, rows: 1)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let outcome = StoreUUIDRepair.repairMissingUUIDs(at: url, logger: logger)
+
+        #expect(outcome == .repaired(rows: 2))
+        #expect(try uuidCount(in: url, where: "IS NULL") == 0)
+        #expect(try uuidCount(in: url, where: "IS NOT NULL") == 3)
+    }
+
+    /// An unreadable sidecar is not recoverable by the recheck. It must be
+    /// reported with the statement that failed and the extended code, and the
+    /// store must be left in place.
+    @Test func unreadableSidecarReportsFailingStatementAndKeepsStore() throws {
+        let (url, directory) = try makeStoreWithCommittedWALRow()
+        let wal = URL(filePath: url.path + "-wal")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: wal.path)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: wal.path)
+
+        let outcome = StoreUUIDRepair.repairMissingUUIDs(at: url, logger: logger)
+
+        guard case .failed(let stage, let code) = outcome else {
+            Issue.record("Expected a failed preflight, got \(outcome)")
+            return
+        }
+        #expect(stage.hasPrefix("preflight.recheck.sqlite_master"))
+        #expect(code & 0xff == SQLITE_CANTOPEN)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(FileManager.default.fileExists(atPath: wal.path))
+    }
+
+    private func makeWALStoreWithoutSidecars(nullRows: Int, rows: Int) throws -> (URL, URL) {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "MealPlanUUIDRepair-NoWAL-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appending(path: "MealPlan.sqlite")
+        let database = try open(url)
+        #expect(sqlite3_exec(database, "PRAGMA journal_mode=WAL", nil, nil, nil) == SQLITE_OK)
+        #expect(sqlite3_exec(database, "CREATE TABLE ZDish (Z_PK INTEGER PRIMARY KEY, ZUUID BLOB)", nil, nil, nil) == SQLITE_OK)
+        for _ in 0..<rows {
+            #expect(sqlite3_exec(database, "INSERT INTO ZDish (ZUUID) VALUES (randomblob(16))", nil, nil, nil) == SQLITE_OK)
+        }
+        for _ in 0..<nullRows {
+            #expect(sqlite3_exec(database, "INSERT INTO ZDish (ZUUID) VALUES (NULL)", nil, nil, nil) == SQLITE_OK)
+        }
+        #expect(sqlite3_exec(database, "PRAGMA wal_checkpoint(TRUNCATE)", nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(database)
+        try? FileManager.default.removeItem(at: URL(filePath: url.path + "-wal"))
+        try? FileManager.default.removeItem(at: URL(filePath: url.path + "-shm"))
+        return (url, directory)
+    }
+
     private func makeStore(nullRows: Int = 0) throws -> (URL, URL) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "MealPlanUUIDRepair-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

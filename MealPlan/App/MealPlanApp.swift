@@ -14,11 +14,13 @@ struct MealPlanApp: App {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
-    let container: ModelContainer
-    /// Set when the store wouldn't open. `container` is then an empty stand-in,
-    /// and the real interface must stay away from it: seeding or syncing there
-    /// would read as everything having been deleted.
-    private let storeOpenFailure: Error?
+    /// Owns the durable container. When the store wouldn't open, `container`
+    /// is an empty stand-in and the real interface must stay away from it:
+    /// seeding or syncing there would read as everything having been deleted.
+    /// A successful retry swaps in the durable container.
+    @State private var storeStartup: AppStoreStartup
+    private var container: ModelContainer { storeStartup.container }
+    private var storeOpenFailure: Error? { storeStartup.openFailure }
     @State private var appState = AppState()
     @State private var purchaseManager = PurchaseManager.shared
     @State private var reviewCoordinator = AppReviewPromptCoordinator()
@@ -46,6 +48,8 @@ struct MealPlanApp: App {
         // and starting its sync services there races the transient SwiftData
         // containers owned by persistence tests, and Core Data can terminate
         // those tests with "No eligible connection available".
+        let container: ModelContainer
+        let storeOpenFailure: Error?
         if Self.isRunningTests {
             container = SharedStore.make(cloudKit: false, inMemory: true)
             storeOpenFailure = nil
@@ -67,6 +71,7 @@ struct MealPlanApp: App {
             (container, storeOpenFailure) = SharedStore.makeForApp()
             #endif
         }
+        _storeStartup = State(initialValue: AppStoreStartup(container: container, openFailure: storeOpenFailure))
         // Before the first view asks a tip whether it may show.
         MealPlanTips.configure()
     }
@@ -77,8 +82,8 @@ struct MealPlanApp: App {
         WindowGroup(id: "main") {
             // The awning comes down over the real interface, which is mounted
             // and doing its launch work underneath the whole time.
-            if let storeOpenFailure {
-                StoreOpenFailureView(failure: storeOpenFailure)
+            if storeOpenFailure != nil {
+                StoreOpenFailureView(startup: storeStartup)
             } else {
             AppLaunchContainerView {
                 AppReviewPromptHost(
@@ -211,6 +216,8 @@ struct MealPlanApp: App {
         // if and when this runs, so nothing depends on it.
         .backgroundTask(.appRefresh(RecipeFeedBackgroundRefresh.taskIdentifier)) {
             await RecipeFeedBackgroundRefresh.scheduleNextRun()
+            // Never refresh into the empty stand-in.
+            guard await storeOpenFailure == nil else { return }
             await RecipeFeedBackgroundRefresh.run(container: container)
         }
         #endif
@@ -226,7 +233,9 @@ struct MealPlanApp: App {
         // scene. Elsewhere `detailPresentation` keeps its sheet and this group
         // simply never has a window in it.
         WindowGroup("MealPlan", for: DetailWindowRoute.self) { $route in
-            if let route {
+            if storeOpenFailure != nil {
+                StoreOpenFailureView(startup: storeStartup)
+            } else if let route {
                 AppReviewPromptHost(
                     coordinator: reviewCoordinator,
                     isBusy: {
@@ -265,7 +274,9 @@ struct MealPlanApp: App {
         // workspace. Keep that size scoped to its own scene so recipe and
         // planning windows retain their compact default.
         WindowGroup("Cooking", for: CookingWindowRoute.self) { $route in
-            if let route {
+            if storeOpenFailure != nil {
+                StoreOpenFailureView(startup: storeStartup)
+            } else if let route {
                 DetailWindow(route: .cookRecipe(route.dishID))
                     .environment(appState)
             }
@@ -280,7 +291,9 @@ struct MealPlanApp: App {
         // space. Every panel observes the same durable session on `AppState`,
         // so checking an ingredient or advancing a step updates all of them.
         WindowGroup("Cooking", for: SpatialCookingWindowRoute.self) { $route in
-            if let route {
+            if storeOpenFailure != nil {
+                StoreOpenFailureView(startup: storeStartup)
+            } else if let route {
                 SpatialCookingWindow(route: route)
                     .environment(appState)
                     .environment(purchaseManager)
@@ -294,6 +307,9 @@ struct MealPlanApp: App {
         Settings {
             // SettingsView sizes its own window: it is a sidebar of panes, the
             // shape people expect from a macOS Settings window.
+            if storeOpenFailure != nil {
+                StoreOpenFailureView(startup: storeStartup)
+            } else {
             SettingsView()
                 .environment(appState)
                 .environment(calendarStore)
@@ -301,6 +317,7 @@ struct MealPlanApp: App {
                 .environment(publishedCalendarSettings)
                 .environment(\.calendarEventWriter, calendarEventWriter)
                 .modelContainer(container)
+            }
         }
         // `SettingsView` gives itself the fixed size a System Settings window
         // has; without this the frame is a suggestion the window ignores.
