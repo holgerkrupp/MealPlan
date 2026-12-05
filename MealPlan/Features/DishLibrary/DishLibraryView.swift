@@ -14,20 +14,38 @@ enum DishLibraryPerformanceSignposts {
 struct DishLibraryView: View {
     @Environment(AppState.self) private var appState
     @State private var pageCount = 1
+    /// Owned here, outside the content's identity, so the search field stays
+    /// presented (and the keyboard up) while the content below is rebuilt.
+    /// The menu bar's Find command sets it so ⌘F lands in the search field.
+    @State private var isSearchPresented = false
 
     fileprivate static let pageSize = 120
+
+    /// The identity of the library content: rebuilt when the household or the
+    /// store sort (both baked into its `@Query`) change. Never the search
+    /// text — rebuilding on it dismissed the search field after the first
+    /// typed character (#185).
+    nonisolated static func contentIdentity(householdID: UUID?, filter: DishFilter) -> String {
+        "\(householdID?.uuidString ?? "none")-\(filter.sort.rawValue)"
+    }
 
     var body: some View {
         DishLibraryContent(
             householdID: appState.currentHousehold?.uuid,
             sort: appState.dishFilter.sort,
             pageCount: pageCount,
+            isSearchPresented: $isSearchPresented,
             loadMore: { pageIndex in
                 guard pageIndex == pageCount - 1 else { return }
                 pageCount += 1
             }
         )
-        .id("\(appState.currentHousehold?.uuid.uuidString ?? "none")-\(appState.dishFilter.sort.rawValue)-\(!appState.dishFilter.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)")
+        .id(Self.contentIdentity(householdID: appState.currentHousehold?.uuid, filter: appState.dishFilter))
+        .searchable(
+            text: Bindable(appState).dishFilter.searchText,
+            isPresented: $isSearchPresented,
+            prompt: String(localized: "Search dishes")
+        )
         .onChange(of: appState.dishFilter) {
             pageCount = 1
         }
@@ -61,8 +79,8 @@ private struct DishLibraryContent: View {
     @State private var importError: String?
     @State private var requestedDish: Dish?
     @State private var handoffSitePreview: SharedSitePreview?
-    /// Driven by the menu bar's Find command so ⌘F lands in the search field.
-    @State private var isSearchPresented = false
+    /// Owned by `DishLibraryView`; the menu bar's Find command sets it.
+    @Binding private var isSearchPresented: Bool
     @State private var availableTags: [String] = []
     @State private var popularTags: [String] = []
     @State private var availableCollections: [DishCollectionSummary] = []
@@ -106,10 +124,12 @@ private struct DishLibraryContent: View {
         householdID: UUID?,
         sort: DishFilter.Sort,
         pageCount: Int,
+        isSearchPresented: Binding<Bool>,
         loadMore: @escaping @MainActor (Int) -> Void
     ) {
         self.householdID = householdID
         self.sort = sort
+        self._isSearchPresented = isSearchPresented
         // A normal library view must never fall back to observing every
         // household's recipes. With no active household, this sentinel can
         // match no real dish.
@@ -364,7 +384,11 @@ private struct DishLibraryContent: View {
         }
         .task(id: appState.dishFilter.searchText) {
             let requestedText = appState.dishFilter.searchText
-            try? await Task.sleep(for: .milliseconds(200))
+            // Clearing the field returns to the full library at once; only
+            // typing is debounced.
+            if !requestedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
             guard !Task.isCancelled else { return }
             debouncedSearchText = requestedText
         }
@@ -411,11 +435,6 @@ private struct DishLibraryContent: View {
             DishLibraryRecipeDestination(route: route)
         }
         .navigationDestination(for: DishVariantGroupRef.self) { DishVariantGroupView(group: $0) }
-        .searchable(
-            text: $appState.dishFilter.searchText,
-            isPresented: $isSearchPresented,
-            prompt: String(localized: "Search dishes")
-        )
         .focusedSceneValue(\.dishLibraryCommands, libraryCommands)
         .toolbar { libraryToolbar }
         .detailPresentation(item: $newDish, route: { .newRecipe($0.uuid) }) { dish in

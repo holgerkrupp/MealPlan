@@ -215,6 +215,27 @@ struct DishSearchTests {
         #expect(DishSearch.exactMatch(dishes, name: "   ") == nil)
     }
 
+    // MARK: - Library identity (#185)
+
+    @Test func typingOrClearingSearchKeepsLibraryIdentity() {
+        let household = UUID()
+        var filter = DishFilter()
+        let empty = DishLibraryView.contentIdentity(householdID: household, filter: filter)
+        for text in ["B", "Bo", "Bolog", "", "  ", "x"] {
+            filter.searchText = text
+            #expect(DishLibraryView.contentIdentity(householdID: household, filter: filter) == empty)
+        }
+    }
+
+    @Test func householdOrSortChangeRebuildsLibrary() {
+        let household = UUID()
+        let filter = DishFilter(sort: .alphabetical)
+        let base = DishLibraryView.contentIdentity(householdID: household, filter: filter)
+        #expect(DishLibraryView.contentIdentity(householdID: UUID(), filter: filter) != base)
+        #expect(DishLibraryView.contentIdentity(householdID: nil, filter: filter) != base)
+        #expect(DishLibraryView.contentIdentity(householdID: household, filter: DishFilter(sort: .recentlyAdded)) != base)
+    }
+
     // MARK: - Helpers
 
     private func dish(named name: String, ingredients: [String]) -> Dish {
