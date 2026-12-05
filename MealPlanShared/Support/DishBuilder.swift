@@ -19,7 +19,7 @@ enum DishBuilder {
 
         static func conservative(for dish: Dish, result: RecipeExtractionResult) -> Self {
             let ingredientsAvailable = result.fieldQuality[.ingredients, default: 0] >= 0.5
-                && (!result.recipe.ingredientLines.isEmpty || result.recipe.structuredIngredients?.isEmpty == false)
+                && result.recipe.ingredientValidation.isSafeReplacement
             let instructionsAvailable = result.fieldQuality[.instructions, default: 0] >= 0.35
                 && !(result.recipe.instructions ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             return Self(
@@ -44,6 +44,20 @@ enum DishBuilder {
             nutrition: true,
             sourceURL: true
         )
+    }
+
+    /// Why a refresh was refused before anything was changed.
+    enum RefreshError: LocalizedError, Equatable {
+        /// The fetched ingredient list has lines without an ingredient name
+        /// (for example "125 g" or "2 EL"), so it cannot replace saved rows.
+        case invalidIngredients(missingNameCount: Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidIngredients:
+                String(localized: "The fetched ingredients are missing ingredient names, so your saved ingredients were kept and nothing was changed. Turn off “Use fetched ingredients” to apply the other changes, or edit the ingredients manually.")
+            }
+        }
     }
 
     /// State shared by every recipe in one bulk import. It avoids repeatedly
@@ -229,7 +243,18 @@ enum DishBuilder {
                 )
             }
         } else {
-            for (index, rawLine) in recipe.ingredientLines.enumerated() {
+            // A line that names no food ("125 g", "2 EL") would otherwise
+            // become a catalogue ingredient called "125 g". It is left out
+            // and the dish is flagged for review instead (#184).
+            let (namedLines, skipped) = namedIngredientLines(recipe.ingredientLines)
+            if skipped > 0 {
+                dish.needsReview = true
+                IngredientIntegrityDiagnostics.record(
+                    .importSkippedUnnamedIngredient, detail: "count=\(skipped)",
+                    importSessionID: ingredientSession.identifier, dishUUID: dish.uuid
+                )
+            }
+            for (index, rawLine) in namedLines.enumerated() {
                 let parsed = GermanUnitParser.parse(rawLine)
                 let ingredient = ingredientSession.ingredient(
                     named: parsed.name,
@@ -319,9 +344,18 @@ enum DishBuilder {
             context.insert(image)
         }
 
+        var skippedUnnamedLines = 0
         if (dish.ingredients ?? []).isEmpty {
             let importSession = ImportSession(household: dish.household)
-            for (index, rawLine) in recipe.ingredientLines.enumerated() {
+            let (namedLines, skipped) = namedIngredientLines(recipe.ingredientLines)
+            skippedUnnamedLines = skipped
+            if skipped > 0 {
+                IngredientIntegrityDiagnostics.record(
+                    .importSkippedUnnamedIngredient, detail: "count=\(skipped)",
+                    importSessionID: importSession.identifier, dishUUID: dish.uuid
+                )
+            }
+            for (index, rawLine) in namedLines.enumerated() {
                 let parsed = GermanUnitParser.parse(rawLine)
                 let ingredient = importSession.ingredient(
                     named: parsed.name,
@@ -344,7 +378,7 @@ enum DishBuilder {
         }
 
         // Imports are guesswork, so ask the cook to check the result.
-        dish.needsReview = recipe.needsReview
+        dish.needsReview = recipe.needsReview || skippedUnnamedLines > 0
         dish.refreshAutoGlyph()
         dish.tagNames = DishLabelConsolidation.tags(
             existing: DishTag.merge(dish.tagNames, adding: recipe.tagNames),
@@ -368,6 +402,21 @@ enum DishBuilder {
         context: ModelContext,
         selection: RefreshSelection = .all
     ) throws {
+        // Preflight before any catalogue ingredient is resolved or created and
+        // before a saved row is deleted. The review UI disables this choice
+        // for such lists; this guard also covers stale or default selections.
+        if selection.ingredients, refreshIngredientValues(from: recipe) != nil {
+            let validation = recipe.ingredientValidation
+            guard validation.isSafeReplacement else {
+                IngredientIntegrityDiagnostics.record(
+                    .refreshRejectedInvalidIngredients,
+                    detail: "missingName=\(validation.invalidLines.count) named=\(validation.validCount)",
+                    dishUUID: dish.uuid
+                )
+                throw RefreshError.invalidIngredients(missingNameCount: validation.invalidLines.count)
+            }
+        }
+
         let oldLines = dish.sortedIngredients
         let oldState = RefreshState(dish: dish)
         var newLines: [DishIngredient] = []
@@ -483,6 +532,22 @@ enum DishBuilder {
             if !seen.insert(key).inserted { duplicates.insert(index) }
         }
         return duplicates
+    }
+
+    /// Raw import lines that name an ingredient, plus how many were dropped
+    /// because they were only an amount, unit or qualifier. Blank lines are
+    /// neither kept nor counted.
+    private static func namedIngredientLines(_ lines: [String]) -> (lines: [String], skipped: Int) {
+        var named: [String] = []
+        var skipped = 0
+        for line in lines {
+            switch GermanUnitParser.validity(of: line) {
+            case .valid: named.append(line)
+            case .missingName: skipped += 1
+            case .empty: break
+            }
+        }
+        return (named, skipped)
     }
 
     private enum RefreshIngredientValue {

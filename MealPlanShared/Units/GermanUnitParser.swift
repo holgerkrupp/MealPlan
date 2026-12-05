@@ -12,6 +12,44 @@ struct ParsedIngredient: Equatable, Sendable {
     var rawText: String
 }
 
+/// Strict classification of one recipe ingredient line.
+enum IngredientLineValidity: Equatable, Sendable {
+    /// The line names a food, with or without an amount.
+    case valid
+    /// Only an amount, unit and/or size qualifier — no ingredient name.
+    case missingName
+    case empty
+}
+
+/// The strict result for a list of ingredient lines.
+struct IngredientListValidation: Equatable, Sendable {
+    enum Status: Equatable, Sendable {
+        case empty
+        /// Every line names an ingredient.
+        case valid
+        /// Some lines name an ingredient, others are amount/unit fragments.
+        case incomplete
+        /// No line names an ingredient.
+        case invalid
+    }
+
+    var validCount: Int
+    var invalidLines: [String]
+
+    var status: Status {
+        switch (validCount, invalidLines.count) {
+        case (0, 0): .empty
+        case (_, 0): .valid
+        case (0, _): .invalid
+        default: .incomplete
+        }
+    }
+
+    /// True when the list may replace saved ingredients or create catalogue
+    /// ingredients as a whole.
+    var isSafeReplacement: Bool { status == .valid }
+}
+
 /// Parses German (and common imperial) ingredient lines into a normalised
 /// `ParsedIngredient`. German cooking abbreviations — EL, TL, Prise, Bund,
 /// Stück, Msp, g, kg, ml, l — are treated as first-class input.
@@ -20,14 +58,26 @@ enum GermanUnitParser {
     // MARK: - Public entry point
 
     static func parse(_ rawInput: String) -> ParsedIngredient {
+        parseDetailed(rawInput).parsed
+    }
+
+    /// Parses a line and also returns the text that was left after amount,
+    /// unit, notes and hints were consumed. `parse` falls back to the raw
+    /// line as the name when nothing is left; strict validation needs to see
+    /// that the remainder was empty instead.
+    private static func parseDetailed(_ rawInput: String) -> (parsed: ParsedIngredient, remainder: String) {
         let raw = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        // German plural markers glued to a word ("Zwiebel(n)", "Stück(e)",
+        // "Stange/n") are spelling, not a hint or a note.
         var working = raw
+            .replacing(/(\p{L})\((?:e|n|en|s|er|nen|es)\)/) { String($0.1) }
+            .replacing(/(\p{L})\/(?:e|n|en|s|er|nen|es)(?=$|[\s,.;)])/) { String($0.1) }
         var note: String?
 
         // 1. Pull out a parenthetical hint, e.g. "1 Dose (400 g) Tomaten".
+        //    Nested parentheses stay inside the one hint.
         var hint: String?
-        if let open = working.firstIndex(of: "("),
-           let close = working[open...].firstIndex(of: ")") {
+        if let open = working.firstIndex(of: "("), let close = matchingParenthesis(in: working, from: open) {
             hint = String(working[working.index(after: open)..<close])
             working.removeSubrange(open...close)
             working = working.trimmingCharacters(in: .whitespaces)
@@ -90,6 +140,7 @@ enum GermanUnitParser {
         for connector in ["an ", "von ", "vom "] where name.lowercased().hasPrefix(connector) {
             name = String(name.dropFirst(connector.count))
         }
+        let remainder = name
         if name.isEmpty { name = raw }
 
         // 8. Build the canonical quantity.
@@ -125,7 +176,7 @@ enum GermanUnitParser {
             note = append(note, hint)
         }
 
-        return ParsedIngredient(
+        let parsed = ParsedIngredient(
             name: name,
             quantity: quantity,
             displayUnit: displayUnit,
@@ -133,7 +184,76 @@ enum GermanUnitParser {
             note: note,
             rawText: raw
         )
+        return (parsed, remainder)
     }
+
+    private static func matchingParenthesis(in text: String, from open: String.Index) -> String.Index? {
+        var depth = 0
+        var index = open
+        while index < text.endIndex {
+            switch text[index] {
+            case "(": depth += 1
+            case ")":
+                depth -= 1
+                if depth == 0 { return index }
+            default: break
+            }
+            index = text.index(after: index)
+        }
+        return nil
+    }
+
+    // MARK: - Strict validation
+
+    /// Whether a recipe line names an actual ingredient. `parse` is lenient on
+    /// purpose (free-text editing, shopping items), so persistence boundaries
+    /// that create catalogue ingredients use this check instead: an amount,
+    /// unit or size qualifier without a food ("125 g", "2 EL", "1 Schuss",
+    /// "2 große", "3 Stück(e)") is not an ingredient.
+    static func validity(of line: String) -> IngredientLineValidity {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .empty }
+        let remainder = parseDetailed(trimmed).remainder
+        let meaningful = remainder
+            .split(whereSeparator: { $0.isWhitespace || $0 == "," || $0 == ";" })
+            .map { $0.trimmingCharacters(in: .punctuationCharacters.union(.symbols)) }
+            .filter { token in
+                guard token.rangeOfCharacter(from: .letters) != nil else { return false }
+                let key = unitKey(token)
+                return unitAliases[key] == nil && !qualifierWords.contains(key)
+            }
+        return meaningful.isEmpty ? .missingName : .valid
+    }
+
+    static func hasIngredientName(_ line: String) -> Bool {
+        validity(of: line) == .valid
+    }
+
+    /// Validates a whole list. Blank lines are ignored.
+    static func validate(_ lines: [String]) -> IngredientListValidation {
+        var valid = 0
+        var invalid: [String] = []
+        for line in lines {
+            switch validity(of: line) {
+            case .valid: valid += 1
+            case .missingName: invalid.append(line.trimmingCharacters(in: .whitespacesAndNewlines))
+            case .empty: break
+            }
+        }
+        return IngredientListValidation(validCount: valid, invalidLines: invalid)
+    }
+
+    /// Size and measuring qualifiers that never name a food on their own.
+    /// Stored as `unitKey` (lowercased, diacritic-folded).
+    static let qualifierWords: Set<String> = Set([
+        "groß", "gross", "große", "grosse", "großer", "grosser", "großes", "grosses", "großen", "grossen",
+        "klein", "kleine", "kleiner", "kleines", "kleinen",
+        "mittel", "mittelgroß", "mittelgroße", "mittelgroßer", "mittelgroßes", "mittelgroßen",
+        "mittlere", "mittlerer", "mittleres", "mittleren",
+        "gehäuft", "gehäufte", "gehäufter", "gehäuften", "gestrichen", "gestrichene", "gestrichener", "gestrichenen",
+        "knapp", "knappe", "gut", "gute", "guter", "reichlich", "ca", "circa", "etwa", "je", "à", "a",
+        "large", "small", "medium", "big", "heaped", "heaping", "level", "rounded", "about", "approx",
+    ].map(unitKey))
 
     // MARK: - Number scanning
 
@@ -245,6 +365,7 @@ enum GermanUnitParser {
         // Count / containers. English recipe units are deliberately kept as
         // first-class aliases; the canonical quantity remains a piece count.
         add(["stuck", "stk", "st", "stck", "x", "×", "piece", "pieces", "item", "items"], .init(dimension: .count, factor: 1, approximate: false, displayLabel: "Stück"))
+        add(["stange", "stangen", "stalk", "stalks"], .init(dimension: .count, factor: 1, approximate: false, displayLabel: "Stange"))
         add(["bund", "bunch", "bunches"], .init(dimension: .count, factor: 1, approximate: false, displayLabel: "Bund"))
         add(["zehe", "zehen", "clove", "cloves"], .init(dimension: .count, factor: 1, approximate: false, displayLabel: "Zehe"))
         add(["scheibe", "scheiben", "slice", "slices"], .init(dimension: .count, factor: 1, approximate: false, displayLabel: "Scheibe"))

@@ -237,6 +237,8 @@ struct DishDetailView: View {
                     do {
                         try DishBuilder.refresh(recipe, to: dish, context: context, selection: selection)
                         pendingRefresh = nil
+                    } catch let error as DishBuilder.RefreshError {
+                        refreshError = error.localizedDescription
                     } catch {
                         refreshError = String(localized: "The refreshed recipe could not be saved. Your existing recipe was kept. Try again.")
                     }

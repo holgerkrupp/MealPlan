@@ -114,6 +114,15 @@ struct ImportedRecipe: Sendable {
         self.name = name
         self.sourceURL = sourceURL
     }
+
+    /// Strict check that every ingredient names a food. Structured
+    /// ingredients (MealPlan's own format) are judged by their names.
+    var ingredientValidation: IngredientListValidation {
+        if let structuredIngredients, !structuredIngredients.isEmpty {
+            return GermanUnitParser.validate(structuredIngredients.map(\.name))
+        }
+        return GermanUnitParser.validate(ingredientLines)
+    }
 }
 
 /// The result of extracting a recipe, before it is allowed to touch SwiftData.
@@ -131,6 +140,9 @@ struct RecipeExtractionResult: Identifiable, Sendable {
 
     var quality: Double { overallQuality }
     var isUsable: Bool { outcome != .failed }
+    /// Strict ingredient validity of the current recipe value. Computed, so
+    /// it stays correct if a caller adjusts `recipe` after assessment.
+    var ingredientValidation: IngredientListValidation { recipe.ingredientValidation }
 
     init(
         recipe: ImportedRecipe,
@@ -229,10 +241,21 @@ struct RecipeExtractionResult: Identifiable, Sendable {
         recipe.name = title ?? input.name.trimmingCharacters(in: .whitespacesAndNewlines)
         recipe.ingredientLines = ingredients
         recipe.instructions = instructions
+        // Lines without an ingredient name stay visible for review, but only
+        // named ingredients count towards quality (#184).
+        let validation = GermanUnitParser.validate(ingredients)
+        let namedIngredientCount = validation.validCount
+        let malformedIngredientCount = validation.invalidLines.count
 
         var warnings: [String] = []
         if title == nil { warnings.append("The recipe title is missing or looks like a page heading.") }
-        if ingredients.isEmpty { warnings.append("No plausible ingredients were found.") }
+        if ingredients.isEmpty {
+            warnings.append("No plausible ingredients were found.")
+        } else if validation.status == .invalid {
+            warnings.append(String(localized: "The ingredient lines contain only amounts or units, without ingredient names. They can’t replace saved ingredients."))
+        } else if validation.status == .incomplete {
+            warnings.append(String(localized: "\(malformedIngredientCount) ingredient line(s) have no ingredient name, so the ingredient list may be incomplete."))
+        }
         if instructions == nil { warnings.append("No usable preparation steps were found.") }
         if input.ingredientLines.count > 120 {
             warnings.append("The ingredient section is unusually large and may include page boilerplate.")
@@ -241,9 +264,16 @@ struct RecipeExtractionResult: Identifiable, Sendable {
             warnings.append("The instruction section is unusually large and may include page boilerplate.")
         }
 
-        let ingredientScore: Double = ingredients.isEmpty
+        // Units and qualifiers contain letters, so the loose filter above
+        // accepts them. Score only named ingredients, and keep a list with
+        // fragments below the 0.5 threshold that pre-selects a replacement.
+        let namedScore: Double = namedIngredientCount == 0
             ? 0
-            : min(1, 0.35 + Double(min(ingredients.count, 10)) * 0.065)
+            : min(1, 0.35 + Double(min(namedIngredientCount, 10)) * 0.065)
+        let ingredientScore: Double = malformedIngredientCount == 0
+            ? namedScore
+            : min(0.3, namedScore * Double(namedIngredientCount) / Double(namedIngredientCount + malformedIngredientCount))
+        let hasNamedIngredients = namedIngredientCount > 0
         let instructionScore: Double = instructions.map { text in
             min(1, max(0.35, Double(text.count) / 220.0))
         } ?? 0
@@ -256,9 +286,9 @@ struct RecipeExtractionResult: Identifiable, Sendable {
         let overall = min(1.0, coreScore + supportingScore)
 
         let outcome: RecipeExtractionOutcome
-        if ingredients.isEmpty && instructions == nil {
+        if !hasNamedIngredients && instructions == nil {
             outcome = .failed
-        } else if title == nil || ingredients.isEmpty || instructions == nil {
+        } else if title == nil || !hasNamedIngredients || malformedIngredientCount > 0 || instructions == nil {
             outcome = .partial
         } else {
             outcome = .good

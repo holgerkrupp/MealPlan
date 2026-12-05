@@ -315,6 +315,9 @@ enum RecipeQualityValidator {
         return recipe.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || isPlaceholder(recipe.name)
             || ingredients.isEmpty
+            // Text alone is not completeness: amount/unit fragments without
+            // ingredient names are eligible for grounded recovery.
+            || !GermanUnitParser.validate(ingredients).isSafeReplacement
             || instructions?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
     }
 
@@ -377,9 +380,15 @@ enum RecipeAIMerger {
             provenance.insert(.title)
         }
 
+        // Model output must be grounded *and* name a real ingredient; an
+        // amount-only line from the model is as unusable as one from markup.
         let incomingIngredients = extraction.ingredients.compactMap(grounded)
+            .filter(GermanUnitParser.hasIngredientName)
         let existingIngredients = result.ingredientLines.filter { !RecipeQualityValidator.isPlaceholder($0) }
-        if existingIngredients.isEmpty, !incomingIngredients.isEmpty {
+        let existingValidation = GermanUnitParser.validate(existingIngredients)
+        if existingValidation.validCount == 0, !incomingIngredients.isEmpty {
+            // Nothing usable was extracted deterministically (empty, or only
+            // amount/unit fragments): grounded model rows replace it.
             result.ingredientLines = incomingIngredients
             provenance.insert(.ingredients)
         } else if result.needsReview, !incomingIngredients.isEmpty {

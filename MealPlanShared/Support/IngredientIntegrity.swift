@@ -16,6 +16,11 @@ enum IngredientIntegrityDiagnosticKind: String, Codable, Sendable {
     case persistenceSaveFailed
     case auditCompleted
     case repairCompleted
+    /// A refresh tried to replace ingredients with lines that name no food.
+    case refreshRejectedInvalidIngredients
+    /// An import line named no food ("125 g"), so no catalogue ingredient
+    /// was created for it.
+    case importSkippedUnnamedIngredient
 }
 
 struct IngredientIntegrityDiagnostic: Codable, Sendable, Equatable, Identifiable {

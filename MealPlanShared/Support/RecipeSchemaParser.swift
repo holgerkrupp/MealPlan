@@ -141,9 +141,27 @@ struct RecipeSchemaParser: RecipeImporter {
         // made the result depend on script order; picking a field from every
         // format could concatenate different recipes. Select one candidate
         // and only use semantic HTML to fill a missing field below.
-        let structured = parseKptnCook(html: html, sourceURL: sourceURL)
-            ?? parseChefkoch(html: html, sourceURL: sourceURL)
-            ?? bestStructuredCandidate(in: html, sourceURL: sourceURL)?.recipe
+        //
+        // Chefkoch's site markup changes from time to time. Its rows win only
+        // when every row names an ingredient; otherwise a structured candidate
+        // of the same page with more named ingredients is used, so a markup
+        // change cannot turn a good JSON-LD list into amount fragments (#184).
+        let bestStructured = bestStructuredCandidate(in: html, sourceURL: sourceURL)?.recipe
+        let structured: ImportedRecipe?
+        if let kptnCook = parseKptnCook(html: html, sourceURL: sourceURL) {
+            structured = kptnCook
+        } else if let chefkoch = parseChefkoch(html: html, sourceURL: sourceURL) {
+            let siteIngredients = GermanUnitParser.validate(chefkoch.ingredientLines)
+            let fallbackIngredients = bestStructured.map { GermanUnitParser.validate($0.ingredientLines) }
+            if !siteIngredients.isSafeReplacement, let bestStructured, let fallbackIngredients,
+               fallbackIngredients.isSafeReplacement || fallbackIngredients.validCount > siteIngredients.validCount {
+                structured = bestStructured
+            } else {
+                structured = chefkoch
+            }
+        } else {
+            structured = bestStructured
+        }
         let semantic = SemanticRecipeExtractor.extract(html: html, sourceURL: sourceURL)
 
         if var structured {
@@ -179,7 +197,11 @@ struct RecipeSchemaParser: RecipeImporter {
     }
 
     private func augment(_ recipe: inout ImportedRecipe, with semantic: SemanticRecipeExtractor.Result) {
-        if Self.isPlaceholderPayload(recipe.ingredientLines) || recipe.ingredientLines.isEmpty {
+        // Amount-only rows are as useless as a placeholder; a fully named
+        // semantic list may replace them, never a valid structured list.
+        let replacesMalformed = GermanUnitParser.validate(recipe.ingredientLines).status == .invalid
+            && GermanUnitParser.validate(semantic.ingredientLines).isSafeReplacement
+        if Self.isPlaceholderPayload(recipe.ingredientLines) || recipe.ingredientLines.isEmpty || replacesMalformed {
             if !semantic.ingredientLines.isEmpty {
                 recipe.ingredientLines = semantic.ingredientLines
                 if let evidence = semantic.fieldEvidence["ingredients"] { recipe.fieldEvidence["ingredients"] = evidence }
@@ -839,7 +861,10 @@ struct RecipeSchemaParser: RecipeImporter {
             name: heuristicTitle(html) ?? String(localized: "Imported recipe"),
             sourceURL: sourceURL
         )
-        recipe.needsReview = false
+        // Rows without a recognisable ingredient name stay in the list so
+        // candidate selection and the review can see the gap, but such a
+        // result is never presented as trustworthy.
+        recipe.needsReview = !GermanUnitParser.validate(ingredients).isSafeReplacement
         recipe.ingredientLines = ingredients
         recipe.instructions = Self.numberedSteps(steps)
         if let yield = Self.chefkochYield(in: html) ?? Self.firstCapture(
@@ -854,12 +879,66 @@ struct RecipeSchemaParser: RecipeImporter {
         return recipe
     }
 
-    private static func chefkochIngredientLine(_ row: String) -> String? {
-        let cells = captures(of: #"<td[^>]*>(.*?)</td>"#, in: row)
-        guard cells.count >= 2 else { return nil }
-        let amount = cells[0].strippingHTML.trimmedCollapsed
-        let ingredient = cells[1].strippingHTML.trimmedCollapsed
-        return [amount, ingredient]
+    /// One Chefkoch ingredient row → "amount name (details)", the shape
+    /// Chefkoch also publishes in its JSON-LD. Cells are identified by
+    /// meaning rather than position: the current markup is
+    /// image | amount | name, the legacy markup amount | name. Image cells
+    /// (and their alt text) never contribute text.
+    static func chefkochIngredientLine(_ row: String) -> String? {
+        struct Cell {
+            let classes: String
+            let body: String
+            let text: String
+        }
+        let cells = pairedCaptures(of: #"<td([^>]*)>(.*?)</td>"#, in: row).map { attributes, rawBody in
+            let body = rawBody.replacingOccurrences(of: #"(?s)<!--.*?-->"#, with: "", options: [.regularExpression])
+            return Cell(
+                classes: (htmlAttribute("class", in: " " + attributes) ?? "").lowercased(),
+                body: body,
+                text: body.strippingHTML.trimmedCollapsed
+            )
+        }
+        let content = cells.filter { cell in
+            if cell.classes.contains("image") { return false }
+            // A cell holding nothing but a picture is decorative.
+            return !(cell.text.isEmpty && cell.body.range(of: "<img", options: .caseInsensitive) != nil)
+        }
+        guard !content.isEmpty else { return nil }
+
+        let nameIndex = content.firstIndex { $0.body.contains("ingredient-name") || $0.classes.contains("name") }
+        let amountIndex = content.firstIndex { $0.classes.contains("td--first") || $0.classes.contains("amount") }
+            ?? (content.count >= 2 ? content.indices.first { $0 != nameIndex } : nil)
+
+        var name: String
+        var details: String?
+        if let nameIndex {
+            let body = content[nameIndex].body
+            name = firstCapture(
+                of: #"<[^>]*class\s*=\s*['\"][^'\"]*ingredient-name[^'\"]*['\"][^>]*>(.*?)</[^>]+>"#,
+                in: body
+            )?.strippingHTML.trimmedCollapsed ?? ""
+            if name.isEmpty { name = content[nameIndex].text }
+            details = captures(
+                of: #"<[^>]*class\s*=\s*['\"][^'\"]*ingredient-properties[^'\"]*['\"][^>]*>(.*?)</[^>]+>"#,
+                in: body
+            )
+            .map { $0.strippingHTML.trimmedCollapsed }
+            .filter { !$0.isEmpty && $0 != name }
+            .joined(separator: ", ")
+            .nilIfEmpty
+        } else {
+            // Legacy rows carry no name class: every non-amount cell is name.
+            name = content.indices
+                .filter { $0 != amountIndex }
+                .map { content[$0].text }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+        }
+        let amount = amountIndex.map { content[$0].text } ?? ""
+        if let details, !name.isEmpty { name += " (\(details))" }
+        // A row whose name could not be found keeps its amount so that the
+        // list is recognisably incomplete instead of silently shorter.
+        return [amount, name]
             .filter { !$0.isEmpty }
             .joined(separator: " ")
             .nilIfEmpty

@@ -164,6 +164,8 @@ struct RecipeFinderView: View {
                         try DishBuilder.refresh(recipe, to: dish, context: context, selection: selection)
                         pendingImport = nil
                         dismiss()
+                    } catch let error as DishBuilder.RefreshError {
+                        importError = error.localizedDescription
                     } catch {
                         importError = String(localized: "The refreshed recipe could not be saved. Your existing recipe was kept. Try again.")
                     }
@@ -316,6 +318,8 @@ struct RecipeFinderView: View {
             do {
                 try DishBuilder.refresh(recipe, to: dish, context: context)
                 dismiss()
+            } catch let error as DishBuilder.RefreshError {
+                importError = error.localizedDescription
             } catch {
                 importError = String(localized: "The refreshed recipe could not be saved. Your existing recipe was kept. Try again.")
             }
@@ -651,6 +655,7 @@ struct RecipeRefreshPreview: View {
     let outcome: RecipeExtractionOutcome
     let warnings: [String]
     let duplicateIndices: Set<Int>
+    let ingredientValidation: IngredientListValidation
     let onApply: (ImportedRecipe, DishBuilder.RefreshSelection) -> Void
     let onCancel: () -> Void
 
@@ -669,6 +674,7 @@ struct RecipeRefreshPreview: View {
         outcome = result.outcome
         warnings = result.warnings
         duplicateIndices = DishBuilder.suspiciousDuplicateIngredientIndices(result.recipe)
+        ingredientValidation = result.recipe.ingredientValidation
         self.onApply = onApply
         self.onCancel = onCancel
     }
@@ -697,6 +703,15 @@ struct RecipeRefreshPreview: View {
 
                 Section(String(localized: "Ingredients")) {
                     Toggle(String(localized: "Use fetched ingredients"), isOn: $selection.ingredients)
+                        .disabled(!canReplaceIngredients)
+                    if !canReplaceIngredients, ingredientCount > 0 {
+                        Label(
+                            String(localized: "\(ingredientValidation.invalidLines.count) fetched line(s) have no ingredient name, so they can’t replace your saved ingredients. You can still apply the other fields, open the source to check it, or edit the ingredients manually."),
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                    }
                     LabeledContent(String(localized: "Current"), value: String(localized: "\(dish.sortedIngredients.count) lines"))
                     LabeledContent(String(localized: "Fetched"), value: String(localized: "\(ingredientCount) lines"))
                     if duplicateIndices.isEmpty == false {
@@ -710,6 +725,11 @@ struct RecipeRefreshPreview: View {
                     ForEach(Array(ingredientLines.enumerated()), id: \.offset) { index, line in
                         HStack {
                             Text(line)
+                            if ingredientValidation.invalidLines.contains(line.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                                Image(systemName: "questionmark.circle.fill")
+                                    .foregroundStyle(.orange)
+                                    .accessibilityLabel(String(localized: "No ingredient name"))
+                            }
                             if duplicateIndices.contains(index) {
                                 Image(systemName: "exclamationmark.circle.fill")
                                     .foregroundStyle(.orange)
@@ -793,6 +813,10 @@ struct RecipeRefreshPreview: View {
     }
 
     private var ingredientCount: Int { ingredientLines.count }
+
+    /// Only a list in which every line names an ingredient may replace the
+    /// saved rows. DishBuilder enforces the same rule on apply.
+    private var canReplaceIngredients: Bool { ingredientValidation.isSafeReplacement }
 
     private var hasSelection: Bool {
         selection.title || selection.ingredients || selection.instructions || selection.servings
