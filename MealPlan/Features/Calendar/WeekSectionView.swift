@@ -2,12 +2,15 @@ import SwiftUI
 import SwiftData
 
 @MainActor
-struct WeekSectionView: View {
+struct WeekSectionView: View, Equatable {
     let weekStart: Date
     let style: CalendarStyle
     let mealTypes: [MealType]
     let entries: [MealPlanEntrySnapshot]
     var onDayVisibilityChange: (Bool, String) -> Void
+    /// What this section reads from `mealTypes`, so `==` can tell a renamed or
+    /// reordered meal from an unchanged one without touching the models.
+    private let mealTypesSignature: Int
 
     @Environment(AppState.self) private var appState
     @Environment(PurchaseManager.self) private var purchaseManager
@@ -47,6 +50,25 @@ struct WeekSectionView: View {
         self.mealTypes = mealTypes
         self.entries = entries
         self.onDayVisibilityChange = onDayVisibilityChange
+        var hasher = Hasher()
+        for meal in mealTypes {
+            hasher.combine(meal.uuid)
+            hasher.combine(meal.key)
+            hasher.combine(meal.name)
+            hasher.combine(meal.symbolName)
+        }
+        mealTypesSignature = hasher.finalize()
+    }
+
+    /// The closure is left out on purpose: the plan passes a new one on every
+    /// redraw, but it always does the same thing. Environment and state
+    /// changes still update the section; this only stops the parent from
+    /// re-running every loaded week when nothing in them changed (#181).
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.weekStart == rhs.weekStart
+            && lhs.style == rhs.style
+            && lhs.mealTypesSignature == rhs.mealTypesSignature
+            && lhs.entries == rhs.entries
     }
 
     private var days: [Date] {
@@ -312,10 +334,10 @@ struct WeekSectionView: View {
     private var weekHeader: String {
         let week = calendar.component(.weekOfYear, from: weekStart)
         let end = weekStart.adding(days: 6)
-        let df = DateFormatter()
-        df.locale = .current
-        df.setLocalizedDateFormatFromTemplate("dMMM")
-        return String(localized: "Week \(week) · \(df.string(from: weekStart)) – \(df.string(from: end))")
+        // A format style rather than a fresh `DateFormatter` per render: new
+        // sections are built while the plan scrolls.
+        let style = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        return String(localized: "Week \(week) · \(weekStart.formatted(style)) – \(end.formatted(style))")
     }
 }
 

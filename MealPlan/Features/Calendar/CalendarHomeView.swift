@@ -109,7 +109,7 @@ private struct CalendarHomeContent: View {
                 weekStart: $stripWeekStart,
                 selectedDate: appState.selectedDate,
                 visibilityTracker: visibilityTracker,
-                entries: entrySnapshots.entries,
+                entries: entrySnapshots.entries(forStripWeek: stripWeekStart),
                 mealTypes: mealTypes,
                 onDropDish: { references, day in drop(references, on: day) },
                 isPickingDate: $showingDatePicker,
@@ -123,7 +123,7 @@ private struct CalendarHomeContent: View {
             .background(.bar)
 
             Divider()
-            plan(entries: entrySnapshots.entries)
+            plan(entriesByWeek: entrySnapshots.entriesByWeek)
         }
         .onAppear { goTo(appState.selectedDate) }
         .onChange(of: appState.selectedDate) { _, date in
@@ -143,15 +143,10 @@ private struct CalendarHomeContent: View {
     }
 
     /// The scrolling list of week sections below the week strip.
-    private func plan(entries: [MealPlanEntrySnapshot]) -> some View {
-        // The grouping happens above `PlanScrollView`, on purpose: the scroll
-        // position changes many times a second and lives inside that child,
-        // so it no longer drags a pass over every planned meal in the store.
-        let entriesByWeek = Dictionary(grouping: entries) {
-            CalendarPaginator.normalizedWeek(of: $0.date)
-        }
-
-        return PlanScrollView(
+    private func plan(entriesByWeek: [Date: [MealPlanEntrySnapshot]]) -> some View {
+        // Grouped once per query change in `LoadedMealPlanEntriesView`, not
+        // here: this body also re-runs whenever the focused week changes.
+        PlanScrollView(
             paginator: paginator,
             entriesByWeek: entriesByWeek,
             mealTypes: mealTypes,
@@ -359,7 +354,7 @@ private struct LoadedMealPlanEntriesView: View, Equatable {
                 // The live models stop here. Everything below this boundary
                 // renders immutable values and cannot fault a relationship
                 // while a lazy card is being constructed.
-                snapshotStore.entries = models.map(MealPlanEntrySnapshot.init)
+                snapshotStore.update(with: models.map(MealPlanEntrySnapshot.init))
                 MealPlanTips.updatePlannedMealCount(models.count)
             }
     }
@@ -376,10 +371,33 @@ private struct LoadedMealPlanEntriesView: View, Equatable {
     }
 }
 
+/// The loaded window's meals, grouped by Monday-based week. Written only
+/// when the grouped value actually differs, so refetching a window whose
+/// meals didn't change (or only gained weeks nobody has seen yet) leaves the
+/// sections on screen alone.
 @Observable
 @MainActor
-private final class CalendarEntrySnapshotStore {
-    var entries: [MealPlanEntrySnapshot] = []
+final class CalendarEntrySnapshotStore {
+    private(set) var entriesByWeek: [Date: [MealPlanEntrySnapshot]] = [:]
+
+    func update(with entries: [MealPlanEntrySnapshot]) {
+        let grouped = Self.group(entries)
+        if grouped != entriesByWeek { entriesByWeek = grouped }
+    }
+
+    /// The meals the strip needs: its week follows the locale, so it can
+    /// start on a Sunday and span two Monday-based weeks.
+    func entries(forStripWeek weekStart: Date) -> [MealPlanEntrySnapshot] {
+        let first = CalendarPaginator.normalizedWeek(of: weekStart)
+        let last = CalendarPaginator.normalizedWeek(of: weekStart.adding(days: 6))
+        let firstEntries = entriesByWeek[first] ?? []
+        guard last != first else { return firstEntries }
+        return firstEntries + (entriesByWeek[last] ?? [])
+    }
+
+    nonisolated static func group(_ entries: [MealPlanEntrySnapshot]) -> [Date: [MealPlanEntrySnapshot]] {
+        Dictionary(grouping: entries) { CalendarPaginator.normalizedWeek(of: $0.date) }
+    }
 }
 
 /// Compact invalidation digest for the bounded query. Keeping a single integer
@@ -466,7 +484,12 @@ private struct PlanScrollView: View {
                             entries: entriesByWeek[weekStart] ?? [],
                             onDayVisibilityChange: onDayVisibilityChange
                         )
-                            .id(weekStart)
+                        // Only a change to this week's own meals (or the
+                        // household's meal types) re-runs it. Without this,
+                        // every week crossing re-ran every loaded section,
+                        // because the scroll callbacks are new closures.
+                        .equatable()
+                        .id(weekStart)
                     }
                 }
                 .scrollTargetLayout()

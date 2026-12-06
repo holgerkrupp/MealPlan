@@ -6,7 +6,7 @@ import AppIntents
 /// Keeping this boundary between SwiftData and SwiftUI is important: a lazy
 /// card can outlive, or be rebuilt around, the model that produced it without
 /// retaining a faulting object graph on the main actor.
-struct DishValueSnapshot: Identifiable, Sendable {
+struct DishValueSnapshot: Identifiable, Equatable, Sendable {
     let uuid: UUID
     let persistentID: PersistentIdentifier?
     let modifiedAt: Date
@@ -26,7 +26,7 @@ struct DishValueSnapshot: Identifiable, Sendable {
     }
 }
 
-struct MealPlanEntrySnapshot: Identifiable, Sendable {
+struct MealPlanEntrySnapshot: Identifiable, Equatable, Sendable {
     let uuid: UUID
     let modifiedAt: Date
     let date: Date
