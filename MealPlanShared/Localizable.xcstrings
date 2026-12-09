@@ -24616,6 +24616,9 @@
         }
       }
     },
+    "MealPlan couldn’t open the recipes and plans stored on this device. Nothing was deleted. Make sure the device is unlocked and has free storage, then try again." : {
+
+    },
     "MealPlan couldn’t prepare household sharing." : {
       "localizations" : {
         "de" : {
@@ -42300,6 +42303,9 @@
         }
       }
     },
+    "Share Details" : {
+
+    },
     "Share Diagnostics" : {
       "localizations" : {
         "de" : {
@@ -49466,6 +49472,9 @@
         }
       }
     },
+    "Try opening MealPlan’s data again" : {
+
+    },
     "Turn off “Hide checked items” to show them again." : {
       "localizations" : {
         "da" : {
@@ -53822,6 +53831,7 @@
       }
     },
     "Your data has not been changed. Check for an app update and restart your device. If this keeps happening, contact support with the details below." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
