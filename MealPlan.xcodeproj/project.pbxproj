@@ -10,6 +10,7 @@
 		483FD9E0304AECEB000857EF /* SFSymbolSelector in Frameworks */ = {isa = PBXBuildFile; productRef = 483FD9DF304AECEB000857EF /* SFSymbolSelector */; };
 		489FB59F3044985000B8D666 /* ESADesignKit in Frameworks */ = {isa = PBXBuildFile; productRef = 489FB59E3044985000B8D666 /* ESADesignKit */; };
 		AB000000000000000000000D /* MealPlan/AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000E /* MealPlan/AppIcon.icon */; };
+		AB0000000000000000000010 /* MealPlan/Skills.skillsbundle in Resources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000011 /* MealPlan/Skills.skillsbundle */; };
 		BB000000000000000000000C /* MealPlanWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000008 /* MealPlanWatch.app */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C0FFEE000000000000000101 /* CollaborationCore in Frameworks */ = {isa = PBXBuildFile; productRef = C0FFEE000000000000000201 /* CollaborationCore */; };
 		C0FFEE000000000000000102 /* CollaborationCloudKit in Frameworks */ = {isa = PBXBuildFile; productRef = C0FFEE000000000000000202 /* CollaborationCloudKit */; };
@@ -78,6 +79,7 @@
 /* Begin PBXFileReference section */
 		000000000000000000000120 /* MealPlan.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MealPlan.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AB000000000000000000000E /* MealPlan/AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = MealPlan/AppIcon.icon; sourceTree = SOURCE_ROOT; };
+		AB0000000000000000000011 /* Skills.skillsbundle */ = {isa = PBXFileReference; explicitFileType = wrapper; path = Skills.skillsbundle; sourceTree = SOURCE_ROOT; };
 		BB0000000000000000000008 /* MealPlanWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MealPlanWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DD0000000000000000000008 /* MealPlanWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MealPlanWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		EE0000000000000000000008 /* MealPlanShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MealPlanShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -434,6 +436,7 @@
 		000000000000000140000000 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
+				AB0000000000000000000010 /* MealPlan/Skills.skillsbundle in Resources */,
 			);
 		};
 		BB0000000000000000000004 /* Resources */ = {
