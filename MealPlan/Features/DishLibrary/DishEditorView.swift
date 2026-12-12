@@ -527,7 +527,6 @@ struct DishEditorView: View {
             return
         }
         let parsed = GermanUnitParser.parse(text)
-        let ingredient = upsertIngredient(named: parsed.name)
         let line = DishIngredient(
             canonicalValue: parsed.quantity?.value,
             dimension: parsed.quantity?.dimension,
@@ -538,7 +537,6 @@ struct DishEditorView: View {
             sortIndex: dish.sortedIngredients.count
         )
         line.dish = dish
-        line.ingredient = ingredient
         context.insert(line)
         newIngredientText = ""
         ingredientError = nil
@@ -596,6 +594,7 @@ struct DishEditorView: View {
             addIngredient()
             guard ingredientError == nil else { return }
         }
+        resolveIngredientIdentities()
         dish.name = dish.name.trimmingCharacters(in: .whitespacesAndNewlines)
         // The Save button is disabled without a name; this is the same rule
         // stated where the write happens, so no other path can slip an
@@ -631,6 +630,21 @@ struct DishEditorView: View {
             // dismissing after a failed save makes it look as if it was
             // safely stored and lets a later sync/relaunch lose it.
             saveError = error.localizedDescription
+        }
+    }
+
+    /// Ingredient identity is a catalogue mutation, so it belongs to the
+    /// explicit Save boundary. While typing, rows retain their raw wording
+    /// and canonical quantity without creating household-wide records.
+    private func resolveIngredientIdentities() {
+        for line in dish.sortedIngredients {
+            guard let raw = line.rawText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty else { continue }
+            let parsed = GermanUnitParser.parse(raw)
+            guard GermanUnitParser.validity(of: raw) == .valid else { continue }
+            if line.ingredient == nil || line.ingredient?.name != parsed.name {
+                line.ingredient = upsertIngredient(named: parsed.name)
+            }
         }
     }
 
