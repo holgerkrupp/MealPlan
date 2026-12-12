@@ -22,6 +22,9 @@ struct DishEditorView: View {
     @State private var isReloadingLinkedPhoto = false
     @State private var linkedPhotoError: String?
     @State private var newIngredientText = ""
+    @State private var showingIngredientPaste = false
+    @State private var ingredientPasteText = ""
+    @State private var ingredientError: String?
     @State private var sourceURLText = ""
     @State private var appLinkURLText = ""
     @State private var duplicateDish: Dish?
@@ -294,6 +297,38 @@ struct DishEditorView: View {
                     .onSubmit(addIngredient)
                 Button(String(localized: "Add"), action: addIngredient)
                     .disabled(newIngredientText.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button(String(localized: "Paste list"), systemImage: "list.bullet.clipboard") {
+                    ingredientPasteText = ""
+                    showingIngredientPaste = true
+                }
+                .buttonStyle(.glass)
+            }
+            if let ingredientError {
+                Text(ingredientError)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+        }
+        .sheet(isPresented: $showingIngredientPaste) {
+            NavigationStack {
+                Form {
+                    Section {
+                        TextField(String(localized: "One ingredient per line"), text: $ingredientPasteText, axis: .vertical)
+                            .lineLimit(8...18)
+                    } footer: {
+                        Text(String(localized: "Bullets and numbered prefixes are optional. Commas in quantities stay intact."))
+                    }
+                }
+                .navigationTitle(String(localized: "Paste ingredients"))
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(String(localized: "Cancel")) { showingIngredientPaste = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "Append")) { appendPastedIngredients() }
+                            .buttonStyle(.glassProminent)
+                    }
+                }
             }
         }
     }
@@ -487,6 +522,10 @@ struct DishEditorView: View {
     private func addIngredient() {
         let text = newIngredientText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        guard GermanUnitParser.validity(of: text) == .valid else {
+            ingredientError = String(localized: "Enter an ingredient name, such as “200 g flour”.")
+            return
+        }
         let parsed = GermanUnitParser.parse(text)
         let ingredient = upsertIngredient(named: parsed.name)
         let line = DishIngredient(
@@ -496,18 +535,38 @@ struct DishEditorView: View {
             isApproximate: parsed.isApproximate,
             note: parsed.note,
             rawText: parsed.rawText,
-            sortIndex: dish.ingredients?.count ?? 0
+            sortIndex: dish.sortedIngredients.count
         )
         line.dish = dish
         line.ingredient = ingredient
         context.insert(line)
         newIngredientText = ""
+        ingredientError = nil
+    }
+
+    private func appendPastedIngredients() {
+        let drafts = IngredientEntryDrafts.drafts(from: ingredientPasteText)
+        let invalid = drafts.filter { GermanUnitParser.validity(of: $0.rawText) != .valid }
+        guard invalid.isEmpty else {
+            ingredientError = String(localized: "Review the highlighted ingredient lines before adding them.")
+            showingIngredientPaste = false
+            return
+        }
+        for draft in drafts {
+            newIngredientText = draft.rawText
+            addIngredient()
+        }
+        ingredientPasteText = ""
+        showingIngredientPaste = false
     }
 
     private func deleteIngredients(_ offsets: IndexSet) {
         let lines = dish.sortedIngredients
         for index in offsets where lines.indices.contains(index) {
             context.delete(lines[index])
+        }
+        for (index, line) in dish.sortedIngredients.enumerated() {
+            line.sortIndex = index
         }
     }
 
@@ -533,6 +592,10 @@ struct DishEditorView: View {
     }
 
     private func save(checkDuplicates: Bool = true) {
+        if !newIngredientText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            addIngredient()
+            guard ingredientError == nil else { return }
+        }
         dish.name = dish.name.trimmingCharacters(in: .whitespacesAndNewlines)
         // The Save button is disabled without a name; this is the same rule
         // stated where the write happens, so no other path can slip an

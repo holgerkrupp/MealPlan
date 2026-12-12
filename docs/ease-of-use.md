@@ -1,5 +1,19 @@
 # Ease-of-use reduction
 
+## Manual recipe workflow (#191/#192)
+
+The manual editor now puts title, yield/timing, ingredients, and instructions
+before optional metadata. A name-only dish still saves on the shortest path.
+For a six-line recipe, the old form required at least 6 section detours before
+the first ingredient and another detour to reach instructions; the cooking-first
+form requires 0 optional-section detours. Repeated Return entry keeps the
+keyboard in the ingredient flow, and multiline paste reduces six add actions to
+one paste plus one review. Pending text is flushed by Save, and invalid lines
+remain visible for correction rather than becoming catalogue records.
+
+Device validation for keyboard focus, VoiceOver, Dynamic Type, resizing and
+CloudKit conflict behavior remains tracked in issue #144.
+
 ## Label proposal and conversion
 
 MealPlan previously exposed five ways to label a dish: collections, tags,
