@@ -56,6 +56,7 @@ struct DishLibraryView: View {
 private struct DishLibraryContent: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var context
+    @Environment(\.openWindow) private var openWindow
     @Query private var allDishes: [Dish]
 
     private let householdID: UUID?
@@ -68,6 +69,8 @@ private struct DishLibraryContent: View {
     /// The freshly created dish whose editor is open. Setting it is what
     /// opens the editor — in a window where the platform has them, else a sheet.
     @State private var newDish: Dish?
+    @State private var showingAddRecipeEntry = false
+    @State private var recipeFinderURL: URL?
     @State private var exportedArchive: ExportedRecipeArchive?
     @State private var exportError: String?
     @State private var confirmingAddRequest: AppState.PendingAddDish?
@@ -437,6 +440,29 @@ private struct DishLibraryContent: View {
         .navigationDestination(for: DishVariantGroupRef.self) { DishVariantGroupView(group: $0) }
         .focusedSceneValue(\.dishLibraryCommands, libraryCommands)
         .toolbar { libraryToolbar }
+        .sheet(isPresented: $showingAddRecipeEntry) {
+            AddRecipeEntryView(
+                onLink: { url in
+                    recipeFinderURL = url
+                },
+                onSearch: { openWindow(value: DetailWindowRoute.discoverRecipes) },
+                onText: { showingPasteRecipe = true },
+                onScan: { showingRecipeScanner = true },
+                onManual: { addDish() },
+                onFile: { showingFilePicker = true }
+            )
+            .presentationDetents([.medium, .large])
+            .dismissesOnOutsideClick()
+        }
+        .sheet(item: Binding(get: {
+            recipeFinderURL.map { URLBox(url: $0) }
+        }, set: { box in
+            recipeFinderURL = box?.url
+        })) { box in
+            NavigationStack {
+                RecipeFinderView(query: "", initialURL: box.url)
+            }
+        }
         .detailPresentation(item: $newDish, route: { .newRecipe($0.uuid) }) { dish in
             NavigationStack {
                 DishEditorView(dish: dish, isNew: true)
@@ -549,8 +575,8 @@ private struct DishLibraryContent: View {
             }
         } else if !appState.isGuest {
             ToolbarItem(placement: .primaryAction) {
-                Button(String(localized: "New dish"), systemImage: "plus") {
-                    addDish()
+                Button(String(localized: "Add recipe or dish"), systemImage: "plus") {
+                    showingAddRecipeEntry = true
                 }
             }
         }
@@ -1065,7 +1091,7 @@ private struct DishLibraryContent: View {
             } description: {
                 Text("Add the meals your family likes. A name is enough to start — you can add a recipe and a photo later.")
             } actions: {
-                Button(String(localized: "New dish")) { addDish() }
+                Button(String(localized: "Add recipe or dish")) { showingAddRecipeEntry = true }
                     .buttonStyle(.borderedProminent)
                 // Or start from someone else's recipe.
                 DiscoverRecipesButton()
@@ -1105,7 +1131,8 @@ private struct DishLibraryContent: View {
         var commands = DishLibraryCommands(
             sort: appState.dishFilter.sort,
             search: { isSearchPresented = true },
-            setSort: { appState.dishFilter.sort = $0 }
+            setSort: { appState.dishFilter.sort = $0 },
+            addRecipe: { showingAddRecipeEntry = true }
         )
         if !appState.isGuest {
             commands.importRecipes = { showingFilePicker = true }

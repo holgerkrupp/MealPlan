@@ -43,9 +43,13 @@ struct MealPlanCommands: Commands {
     private var newItemCommands: some Commands {
         CommandGroup(replacing: .newItem) {
             Button {
-                navigation?.newDish()
+                if let addRecipe = library?.addRecipe {
+                    addRecipe()
+                } else {
+                    navigation?.newDish()
+                }
             } label: {
-                Label(String(localized: "New dish"), systemImage: "plus")
+                Label(String(localized: "Add recipe or dish"), systemImage: "plus")
             }
             .keyboardShortcut("n", modifiers: .command)
             .disabled(navigation == nil || navigation?.isGuest == true)
@@ -507,6 +511,7 @@ struct DishLibraryCommands {
     var setSort: @MainActor (DishFilter.Sort) -> Void
     /// Nil for guests, who can look but not add or import.
     var importRecipes: (@MainActor () -> Void)?
+    var addRecipe: (@MainActor () -> Void)? = nil
     /// Nil while the library is empty — there'd be nothing in the archive.
     var exportAll: (@MainActor () -> Void)?
     /// Nil when no search text or filter is set.
