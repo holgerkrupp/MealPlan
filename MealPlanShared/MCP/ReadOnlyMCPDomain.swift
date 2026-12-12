@@ -18,6 +18,12 @@ struct MCPReadAuthorization: Equatable, Sendable {
     }
 }
 
+/// App-owned projection of the current account and selected household.
+/// Implementations must return nil when the account/session is unavailable.
+protocol MCPReadAuthorizationProvider: Sendable {
+    func currentMCPReadAuthorization() async -> MCPReadAuthorization?
+}
+
 struct MCPMealPlanRequest: Equatable, Sendable {
     let startDate: Date
     let endDate: Date

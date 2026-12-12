@@ -16,11 +16,29 @@ final class MCPServer {
     private static let maxHeaderBytes = 16 * 1024
 
     private var listener: NWListener?
+    private var readOnlyDataSource: (any MCPReadOnlyDataSource)?
+    private var authorizationProvider: (any MCPReadAuthorizationProvider)?
     private(set) var port: UInt16?
     private(set) var isRunning = false
     private(set) var credentialGeneration = 0
 
     private init() {}
+
+    /// Installs the app-owned household/session projection used by MCP.
+    /// The server never discovers or selects a household itself. Passing nil
+    /// disables all domain tools and is the fail-closed default.
+    func configureReadOnlyTools(
+        dataSource: any MCPReadOnlyDataSource,
+        authorizationProvider: any MCPReadAuthorizationProvider
+    ) {
+        self.readOnlyDataSource = dataSource
+        self.authorizationProvider = authorizationProvider
+    }
+
+    func clearReadOnlyTools() {
+        readOnlyDataSource = nil
+        authorizationProvider = nil
+    }
 
     var hasCredential: Bool { KeychainCredential.load() != nil }
 
@@ -71,7 +89,7 @@ final class MCPServer {
     private func receive(_ connection: NWConnection) async {
         do {
             let request = try await readRequest(connection)
-            let response = handle(request)
+            let response = await handle(request)
             connection.send(content: response.data, completion: .contentProcessed { _ in connection.cancel() })
         } catch {
             connection.send(content: HTTPResponse.badRequest.data, completion: .contentProcessed { _ in connection.cancel() })
@@ -90,7 +108,7 @@ final class MCPServer {
         }
     }
 
-    private func handle(_ request: HTTPRequest) -> HTTPResponse {
+    private func handle(_ request: HTTPRequest) async -> HTTPResponse {
         guard request.method == "POST", request.path == Self.endpointPath else { return .notFound }
         let hostName = (request.headers["host"] ?? "").split(separator: ":").first.map(String.init) ?? ""
         guard hostName == "127.0.0.1" || hostName == "localhost" || hostName == "[::1]" else { return .forbidden }
@@ -109,13 +127,64 @@ final class MCPServer {
         case "notifications/initialized":
             return .accepted
         case "tools/list":
-            // Agent D supplies the household-scoped allowlist through the
-            // domain adapter. An empty list is honest until it is connected.
-            return .json(JSONRPCResponse(id: rpc.id, result: .object(["tools": .array([])])))
+            guard let tools = await makeReadOnlyTools() else { return .json(.error(id: rpc.id, code: -32001, message: "MCP authorization is unavailable")) }
+            return .json(JSONRPCResponse(id: rpc.id, result: Self.toolList(for: tools)))
+        case "tools/call":
+            guard let tools = await makeReadOnlyTools() else { return .json(.error(id: rpc.id, code: -32001, message: "MCP authorization is unavailable")) }
+            return await callTool(rpc, tools: tools)
         default:
-            return .json(JSONRPCResponse(id: rpc.id, error: ["code": .number(-32601), "message": .string("Method not found")]))
+            return .json(.error(id: rpc.id, code: -32601, message: "Method not found"))
         }
     }
+
+    private func makeReadOnlyTools() async -> MCPReadOnlyTools? {
+        guard let source = readOnlyDataSource,
+              let provider = authorizationProvider,
+              let authorization = await provider.currentMCPReadAuthorization() else { return nil }
+        return MCPReadOnlyTools(authorization: authorization, dataSource: source)
+    }
+
+    private static func toolList(for tools: MCPReadOnlyTools) -> JSONValue {
+        // The parameter schemas are intentionally explicit: clients cannot
+        // infer a household identifier because household selection is local.
+        let dateSchema: JSONValue = .object(["type": .string("string"), "format": .string("date-time")])
+        let object = { (name: String, description: String, properties: [String: JSONValue], required: [String]) in
+            JSONValue.object(["name": .string(name), "description": .string(description), "inputSchema": .object(["type": .string("object"), "properties": .object(properties), "required": .array(required.map(JSONValue.string)), "additionalProperties": .bool(false)])])
+        }
+        return .object(["tools": .array([
+            object("get_meal_plan", "Read the selected household meal plan for a bounded date range.", ["startDate": dateSchema, "endDate": dateSchema], ["startDate", "endDate"]),
+            object("list_grocery_lists", "List named and generated grocery lists for the selected household.", [:], []),
+            object("get_grocery_list", "Read one household grocery list.", ["listID": .object(["type": .string("string"), "format": .string("uuid")]), "uncheckedOnly": .object(["type": .string("boolean")])], ["listID"]),
+            object("search_dishes", "Search dishes in the selected household.", ["query": .object(["type": .string("string")]), "limit": .object(["type": .string("integer"), "minimum": .number(1), "maximum": .number(25)])], ["query"])
+        ])])
+    }
+
+    private func callTool(_ rpc: JSONRPCRequest, tools: MCPReadOnlyTools) async -> HTTPResponse {
+        guard case let .object(arguments) = rpc.params?["arguments"] ?? .object([:]),
+              case let .string(name)? = rpc.params?["name"] else { return .json(.error(id: rpc.id, code: -32602, message: "tools/call requires name and arguments")) }
+        do {
+            let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+            let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+            let data = try JSONEncoder().encode(arguments)
+            switch name {
+            case "get_meal_plan":
+                let value = try decoder.decode(MCPMealPlanArguments.self, from: data)
+                return .json(.result(id: rpc.id, value: try await encodedToolResult(try await tools.getMealPlan(startDate: value.startDate, endDate: value.endDate), encoder: encoder)))
+            case "list_grocery_lists":
+                return .json(.result(id: rpc.id, value: try await encodedToolResult(try await tools.listGroceryLists(), encoder: encoder)))
+            case "get_grocery_list":
+                let value = try decoder.decode(MCPGroceryListArguments.self, from: data)
+                return .json(.result(id: rpc.id, value: try await encodedToolResult(try await tools.getGroceryList(listID: value.listID, uncheckedOnly: value.uncheckedOnly ?? false), encoder: encoder)))
+            case "search_dishes":
+                let value = try decoder.decode(MCPSearchDishesArguments.self, from: data)
+                return .json(.result(id: rpc.id, value: try await encodedToolResult(try await tools.searchDishes(query: value.query, limit: value.limit ?? 10), encoder: encoder)))
+            default: return .json(.error(id: rpc.id, code: -32602, message: "Unknown tool"))
+            }
+        } catch let error as MCPReadError { return .json(.error(id: rpc.id, code: error == .unauthorized ? -32001 : -32004, message: String(describing: error))) }
+        catch { return .json(.error(id: rpc.id, code: -32602, message: "Invalid tool arguments")) }
+    }
+
+    private func encodedToolResult<T: Encodable>(_ value: T, encoder: JSONEncoder) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: encoder.encode(value)) }
 
     private static var randomToken: String { UUID().uuidString.replacingOccurrences(of: "-", with: "") + UUID().uuidString }
 }
@@ -134,6 +203,12 @@ private struct JSONRPCResponse: Encodable {
     let error: [String: JSONValue]?
     init(id: JSONRPCID?, result: JSONValue) { self.id = id; self.result = result; self.error = nil }
     init(id: JSONRPCID?, error: [String: JSONValue]) { self.id = id; self.result = nil; self.error = error }
+    static func result(id: JSONRPCID?, value: JSONValue) -> JSONRPCResponse {
+        JSONRPCResponse(id: id, result: .object(["content": .array([.object(["type": .string("text"), "text": .string(value.jsonText)])]), "structuredContent": value]))
+    }
+    static func error(id: JSONRPCID?, code: Int, message: String) -> JSONRPCResponse {
+        JSONRPCResponse(id: id, error: ["code": .number(Double(code)), "message": .string(message)])
+    }
 }
 
 private enum JSONRPCID: Codable { case string(String), number(Int), null
@@ -144,6 +219,26 @@ private enum JSONRPCID: Codable { case string(String), number(Int), null
 private enum JSONValue: Codable { case string(String), number(Double), bool(Bool), object([String: JSONValue]), array([JSONValue]), null
     init(from decoder: Decoder) throws { let c = try decoder.singleValueContainer(); if c.decodeNil() { self = .null } else if let v = try? c.decode(String.self) { self = .string(v) } else if let v = try? c.decode(Bool.self) { self = .bool(v) } else if let v = try? c.decode(Double.self) { self = .number(v) } else if let v = try? c.decode([String: JSONValue].self) { self = .object(v) } else { self = .array(try c.decode([JSONValue].self)) } }
     func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); switch self { case .string(let v): try c.encode(v); case .number(let v): try c.encode(v); case .bool(let v): try c.encode(v); case .object(let v): try c.encode(v); case .array(let v): try c.encode(v); case .null: try c.encodeNil() } }
+}
+
+private extension JSONValue {
+    var jsonText: String {
+        guard let data = try? JSONEncoder().encode(self), let text = String(data: data, encoding: .utf8) else { return "null" }
+        return text
+    }
+}
+
+private struct MCPMealPlanArguments: Decodable {
+    let startDate: Date
+    let endDate: Date
+}
+private struct MCPGroceryListArguments: Decodable {
+    let listID: UUID
+    let uncheckedOnly: Bool?
+}
+private struct MCPSearchDishesArguments: Decodable {
+    let query: String
+    let limit: Int?
 }
 
 private struct HTTPRequest { let method: String; let path: String; let headers: [String: String]; let body: Data
