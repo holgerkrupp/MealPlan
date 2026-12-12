@@ -43,17 +43,11 @@ struct DishEditorView: View {
 
     var body: some View {
         Form {
-            if isNew {
-                scanRecipeSection
-            }
-            identitySections
-            detailsSection
-            organizationSection
-
-            tagsSections
+            cookingFirstSection
+            yieldAndTimingSection
             ingredientsSection
             recipeSection
-            sourceSection
+            optionalDetailsSection
         }
         .formStyle(.grouped)
         .navigationTitle(isNew ? String(localized: "New dish") : String(localized: "Edit dish"))
@@ -117,14 +111,80 @@ struct DishEditorView: View {
         }
     }
 
+    private var cookingFirstSection: some View {
+        Section {
+            TextField(String(localized: "Recipe name"), text: $dish.name)
+                .font(.title3.weight(.semibold))
+                .textInputAutocapitalization(.words)
+                .submitLabel(.next)
+        } header: {
+            Text(String(localized: "Recipe"))
+        } footer: {
+            Text(String(localized: "A name is enough to save a quick dish. Add ingredients and steps when you are ready."))
+        }
+    }
+
+    private var yieldAndTimingSection: some View {
+        Section(String(localized: "Yield and timing")) {
+            HStack {
+                TextField(String(localized: "Yield"), text: servingsText)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    #endif
+                    .multilineTextAlignment(.trailing)
+                    .frame(minWidth: 54, maxWidth: 90)
+                Picker(String(localized: "Yield type"), selection: yieldType) {
+                    Text(String(localized: "servings")).tag("servings")
+                    Text(String(localized: "pieces")).tag("pieces")
+                }
+                .labelsHidden()
+                if dish.yieldIsPieces {
+                    TextField(String(localized: "Label"), text: yieldLabel)
+                        .frame(maxWidth: 130)
+                }
+            }
+            HStack {
+                NaturalDurationField(title: String(localized: "Prep time"), minutes: $dish.prepTimeMinutes)
+                NaturalDurationField(title: String(localized: "Cook time"), minutes: $dish.cookTimeMinutes)
+            }
+        }
+    }
+
+    private var servingsText: Binding<String> {
+        Binding(get: { String(max(1, dish.servings)) }, set: { value in
+            if let parsed = Int(value.filter(\.isNumber)), parsed > 0 { dish.servings = parsed }
+        })
+    }
+
+    private var yieldType: Binding<String> {
+        Binding(get: { dish.yieldIsPieces ? "pieces" : "servings" }, set: {
+            dish.yieldUnitRaw = $0 == "pieces" ? "pieces" : nil
+            if $0 != "pieces" { dish.yieldLabel = nil }
+        })
+    }
+
+    private var yieldLabel: Binding<String> {
+        Binding(get: { dish.yieldLabel ?? "" }, set: {
+            let value = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            dish.yieldLabel = value.isEmpty ? nil : value
+        })
+    }
+
+    private var optionalDetailsSection: some View {
+        DisclosureGroup(String(localized: "More recipe details")) {
+            if isNew { scanRecipeButton }
+            identitySections
+            detailsSection
+            organizationSection
+            tagsSections
+            sourceSection
+        }
+    }
+
     // MARK: - Photos
 
     private var identitySections: some View {
         Group {
-            Section(String(localized: "Name")) {
-                TextField(String(localized: "e.g. Spaghetti Bolognese"), text: $dish.name)
-                    .font(.headline)
-            }
             Section(String(localized: "Photos")) {
                 photoRow
                 if linkedRecipeURL != nil {
@@ -156,40 +216,6 @@ struct DishEditorView: View {
 
     private var detailsSection: some View {
         Section(String(localized: "Details")) {
-            // The yield the recipe itself was written for; the household's
-            // standard portions are scaled from it.
-            Stepper(value: $dish.servings, in: 1...50) {
-                LabeledContent(
-                    String(localized: "Recipe yield"),
-                    value: dish.yieldText
-                )
-            }
-            Picker(String(localized: "Yield type"), selection: Binding(
-                get: { dish.yieldIsPieces ? "pieces" : "servings" },
-                set: { value in
-                    dish.yieldUnitRaw = value
-                    if value != "pieces" { dish.yieldLabel = nil }
-                }
-            )) {
-                Text(String(localized: "Servings")).tag("servings")
-                Text(String(localized: "Pieces")).tag("pieces")
-            }
-            if dish.yieldIsPieces {
-                TextField(String(localized: "Yield label (optional)"), text: Binding(
-                    get: { dish.yieldLabel ?? "" },
-                    set: { dish.yieldLabel = $0.isEmpty ? nil : $0 }
-                ))
-            }
-            if let household = appState.currentHousehold {
-                Stepper(value: standardServings(household), in: 1...50) {
-                    LabeledContent(
-                        String(localized: "Household standard"),
-                        value: String(localized: "\(household.scalingServings) servings")
-                    )
-                }
-            }
-            minutePicker(String(localized: "Prep time"), value: $dish.prepTimeMinutes)
-            minutePicker(String(localized: "Cook time"), value: $dish.cookTimeMinutes)
             Picker(String(localized: "Season"), selection: Binding(
                 get: { dish.season },
                 set: { dish.season = $0 }
@@ -274,12 +300,10 @@ struct DishEditorView: View {
 
     private var recipeSection: some View {
         Section {
-            TextField(
-                String(localized: "Steps, notes, anything…"),
-                text: Binding(get: { dish.recipeText ?? "" }, set: { dish.recipeText = $0.isEmpty ? nil : $0 }),
-                axis: .vertical
-            )
-            .lineLimit(4...12)
+            CookingStepsEditor(recipeText: Binding(
+                get: { dish.recipeText ?? "" },
+                set: { dish.recipeText = $0.isEmpty ? nil : $0 }
+            ))
             if !isNew {
                 scanRecipeButton
             }
@@ -506,13 +530,6 @@ struct DishEditorView: View {
                 Text("\(m) min").tag(Int?.some(m))
             }
         }
-    }
-
-    private func standardServings(_ household: Household) -> Binding<Int> {
-        Binding(
-            get: { household.scalingServings },
-            set: { household.standardServings = $0; try? context.save() }
-        )
     }
 
     private func save(checkDuplicates: Bool = true) {
