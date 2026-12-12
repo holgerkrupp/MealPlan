@@ -13,7 +13,10 @@ struct IngredientEntryDraft: Equatable, Sendable {
         self.id = id
         self.rawText = rawText
         self.validation = GermanUnitParser.validity(of: rawText)
-        self.isValid = validation == .valid
+        let heading = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .trimmingCharacters(in: .punctuationCharacters)
+        self.isValid = validation == .valid && !["zutaten", "ingredients", "ingredient list"].contains(heading)
     }
 }
 
