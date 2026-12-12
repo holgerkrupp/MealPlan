@@ -7,12 +7,7 @@ import SwiftData
 struct IngredientRowEditor: View {
     @Bindable var line: DishIngredient
     @Environment(AppState.self) private var appState
-    @Environment(\.modelContext) private var context
-
     @State private var text = ""
-    @State private var pendingMatch: IngredientMatchResult?
-    @State private var pendingRawName = ""
-    @State private var pendingNewIngredient: Ingredient?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -28,46 +23,25 @@ struct IngredientRowEditor: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Picker("", selection: categoryBinding) {
-                    ForEach(IngredientCategory.allCases) { Text($0.localizedName).tag($0) }
-                }
-                .labelsHidden()
-                .font(.caption)
-                Toggle(isOn: pantryBinding) {
-                    Label(String(localized: "Usually have"), systemImage: "shippingbox")
+                Menu {
+                    Picker(String(localized: "Category"), selection: categoryBinding) {
+                        ForEach(IngredientCategory.allCases) { Text($0.localizedName).tag($0) }
+                    }
+                    Toggle(String(localized: "Usually have"), isOn: pantryBinding)
+                    TextField(String(localized: "Custom aisle (optional)"), text: customAisleBinding)
+                } label: {
+                    Label(String(localized: "Details"), systemImage: "slider.horizontal.3")
                         .font(.caption)
                 }
-                .toggleStyle(.button)
+                .buttonStyle(.glass)
             }
-            TextField(String(localized: "Custom aisle (optional)"), text: customAisleBinding)
-                .font(.caption)
+            if GermanUnitParser.validity(of: text) != .valid {
+                Label(String(localized: "Add an ingredient name"), systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
         }
         .onAppear { if text.isEmpty { text = composedText } }
-        .confirmationDialog(
-            String(localized: "Use an existing ingredient?"),
-            isPresented: Binding(
-                get: { pendingMatch != nil },
-                set: { if !$0 { pendingMatch = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            ForEach(Array((pendingMatch?.candidates ?? []).enumerated()), id: \.offset) { _, candidate in
-                Button(String(localized: "Use (candidate.name)")) {
-                    confirm(candidate)
-                }
-            }
-            Button(String(localized: "Keep separate"), role: .cancel) {
-                rejectPendingMatch()
-            }
-        } message: {
-            if let pendingMatch {
-                Text(String(localized: "The spelling “(pendingRawName)” is close to an existing ingredient. Your recipe wording will remain unchanged."))
-                    .fixedSize(horizontal: false, vertical: true)
-                if pendingMatch.candidates.count > 1 {
-                    Text(String(localized: "Choose which ingredient it means."))
-                }
-            }
-        }
     }
 
     private var composedText: String {
@@ -98,14 +72,14 @@ struct IngredientRowEditor: View {
     private var categoryBinding: Binding<IngredientCategory> {
         Binding(
             get: { line.ingredient?.category ?? .other },
-            set: { line.ingredient?.category = $0; try? context.save() }
+            set: { line.ingredient?.category = $0 }
         )
     }
 
     private var pantryBinding: Binding<Bool> {
         Binding(
             get: { line.ingredient?.isPantryStaple ?? false },
-            set: { line.ingredient?.isPantryStaple = $0; try? context.save() }
+            set: { line.ingredient?.isPantryStaple = $0 }
         )
     }
 
@@ -115,7 +89,6 @@ struct IngredientRowEditor: View {
             set: { value in
                 let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
                 line.ingredient?.customAisleName = trimmed.isEmpty ? nil : value
-                try? context.save()
             }
         )
     }
@@ -130,66 +103,6 @@ struct IngredientRowEditor: View {
         line.isApproximate = parsed.isApproximate
         line.note = parsed.note
         line.rawText = parsed.rawText
-
-        let household = line.dish?.household
-        let result = IngredientIdentity.matchResult(named: parsed.name, in: household?.ingredients ?? [])
-        if let match = result.candidate, result.isSafeForSilentReuse {
-            line.ingredient = match
-            IngredientIdentity.addAlias(
-                named: parsed.name,
-                to: match,
-                source: .userConfirmed,
-                confidence: 1,
-                context: context
-            )
-        } else if let household {
-            // An uncertain candidate is deliberately kept as a new catalogue
-            // row until the person chooses “same” or “separate”.
-            let newIngredient = IngredientIdentity.upsert(
-                named: parsed.name,
-                household: household,
-                context: context,
-                source: .userConfirmed,
-                confidence: 1
-            )
-            line.ingredient = newIngredient
-            if result.matchClass == .needsConfirmation, !result.candidates.isEmpty {
-                pendingNewIngredient = newIngredient
-                pendingRawName = parsed.name
-                pendingMatch = result
-            }
-        }
-        try? context.save()
-    }
-
-    private func confirm(_ candidate: Ingredient) {
-        guard let newIngredient = pendingNewIngredient else { return }
-        try? IngredientIdentity.confirmMatch(
-            newIngredient: newIngredient,
-            canonical: candidate,
-            context: context
-        )
-        clearPendingMatch()
-        try? context.save()
-    }
-
-    private func rejectPendingMatch() {
-        guard let candidates = pendingMatch?.candidates,
-              let newIngredient = pendingNewIngredient else {
-            clearPendingMatch()
-            return
-        }
-        for candidate in candidates {
-            IngredientIdentity.rejectMatch(named: pendingRawName, for: candidate, on: newIngredient)
-        }
-        clearPendingMatch()
-        try? context.save()
-    }
-
-    private func clearPendingMatch() {
-        pendingMatch = nil
-        pendingNewIngredient = nil
-        pendingRawName = ""
     }
 }
 
