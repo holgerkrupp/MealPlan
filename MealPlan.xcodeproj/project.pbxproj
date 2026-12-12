@@ -79,7 +79,7 @@
 /* Begin PBXFileReference section */
 		000000000000000000000120 /* MealPlan.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MealPlan.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AB000000000000000000000E /* MealPlan/AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = MealPlan/AppIcon.icon; sourceTree = SOURCE_ROOT; };
-		AB0000000000000000000011 /* Skills.skillsbundle */ = {isa = PBXFileReference; explicitFileType = wrapper; path = Skills.skillsbundle; sourceTree = SOURCE_ROOT; };
+		AB0000000000000000000011 /* Skills.skillsbundle */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = Skills.skillsbundle; sourceTree = SOURCE_ROOT; };
 		BB0000000000000000000008 /* MealPlanWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MealPlanWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DD0000000000000000000008 /* MealPlanWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MealPlanWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		EE0000000000000000000008 /* MealPlanShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MealPlanShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };

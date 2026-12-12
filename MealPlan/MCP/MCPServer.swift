@@ -10,8 +10,8 @@ final class MCPServer {
     static let shared = MCPServer()
 
     static let endpointPath = "/mcp"
-    private static let keychainAccount = "mcp-loopback-bearer"
-    private static let service = Bundle.main.bundleIdentifier ?? "de.holgerkrupp.mealplan"
+    fileprivate static let keychainAccount = "mcp-loopback-bearer"
+    fileprivate static let service = Bundle.main.bundleIdentifier ?? "de.holgerkrupp.mealplan"
     private static let maxBodyBytes = 256 * 1024
     private static let maxHeaderBytes = 16 * 1024
 
@@ -29,7 +29,8 @@ final class MCPServer {
         guard KeychainCredential.load() != nil else { throw MCPServerError.notAuthorized }
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
-        let listener = try NWListener(using: parameters, on: .any)
+        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: NWEndpoint.Host("127.0.0.1"), port: NWEndpoint.Port(rawValue: 0)!)
+        let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] connection in
             connection.start(queue: .global(qos: .userInitiated))
             Task { @MainActor [weak self, connection] in
@@ -71,7 +72,7 @@ final class MCPServer {
         do {
             let request = try await readRequest(connection)
             let response = handle(request)
-            connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+            connection.send(content: response.data, completion: .contentProcessed { _ in connection.cancel() })
         } catch {
             connection.send(content: HTTPResponse.badRequest.data, completion: .contentProcessed { _ in connection.cancel() })
         }
@@ -91,7 +92,7 @@ final class MCPServer {
 
     private func handle(_ request: HTTPRequest) -> HTTPResponse {
         guard request.method == "POST", request.path == Self.endpointPath else { return .notFound }
-        let hostName = request.host.split(separator: ":").first.map(String.init) ?? ""
+        let hostName = (request.headers["host"] ?? "").split(separator: ":").first.map(String.init) ?? ""
         guard hostName == "127.0.0.1" || hostName == "localhost" || hostName == "[::1]" else { return .forbidden }
         if let origin = request.headers["origin"], origin != "http://127.0.0.1" && origin != "http://localhost" { return .forbidden }
         guard let authorization = request.headers["authorization"], authorization.hasPrefix("Bearer "),
@@ -104,15 +105,15 @@ final class MCPServer {
 
         switch rpc.method {
         case "initialize":
-            return .json(JSONRPCResponse(id: rpc.id, result: ["protocolVersion": "2026-07-28", "capabilities": ["tools": [:]], "serverInfo": ["name": "Meals", "version": Bundle.main.shortVersionString]]))
+            return .json(JSONRPCResponse(id: rpc.id, result: .object(["protocolVersion": .string("2026-07-28"), "capabilities": .object(["tools": .object([:])]), "serverInfo": .object(["name": .string("Meals"), "version": .string(Bundle.main.shortVersionString)])])))
         case "notifications/initialized":
             return .accepted
         case "tools/list":
             // Agent D supplies the household-scoped allowlist through the
             // domain adapter. An empty list is honest until it is connected.
-            return .json(JSONRPCResponse(id: rpc.id, result: ["tools": []]))
+            return .json(JSONRPCResponse(id: rpc.id, result: .object(["tools": .array([])])))
         default:
-            return .json(JSONRPCResponse(id: rpc.id, error: ["code": -32601, "message": "Method not found"]))
+            return .json(JSONRPCResponse(id: rpc.id, error: ["code": .number(-32601), "message": .string("Method not found")]))
         }
     }
 
@@ -129,9 +130,9 @@ private struct JSONRPCRequest: Decodable {
 private struct JSONRPCResponse: Encodable {
     let jsonrpc = "2.0"
     let id: JSONRPCID?
-    let result: [String: JSONValue]?
+    let result: JSONValue?
     let error: [String: JSONValue]?
-    init(id: JSONRPCID?, result: [String: JSONValue]) { self.id = id; self.result = result; self.error = nil }
+    init(id: JSONRPCID?, result: JSONValue) { self.id = id; self.result = result; self.error = nil }
     init(id: JSONRPCID?, error: [String: JSONValue]) { self.id = id; self.result = nil; self.error = error }
 }
 
@@ -162,9 +163,11 @@ private struct HTTPResponse { let data: Data
 
 private enum MCPServerError: Error { case notAuthorized, malformedRequest }
 private enum KeychainCredential {
-    static func load() -> Data? { var query = [kSecClass: kSecClassGenericPassword, kSecAttrService: MCPServer.service, kSecAttrAccount: MCPServer.keychainAccount, kSecReturnData: true] as CFDictionary; var result: CFTypeRef?; guard SecItemCopyMatching(query, &result) == errSecSuccess else { return nil }; return result as? Data }
-    static func save(_ data: Data) throws { delete(); let query = [kSecClass: kSecClassGenericPassword, kSecAttrService: MCPServer.service, kSecAttrAccount: MCPServer.keychainAccount, kSecValueData: data] as CFDictionary; guard SecItemAdd(query, nil) == errSecSuccess else { throw MCPServerError.notAuthorized } }
-    static func delete() { let query = [kSecClass: kSecClassGenericPassword, kSecAttrService: MCPServer.service, kSecAttrAccount: MCPServer.keychainAccount] as CFDictionary; SecItemDelete(query) }
+    private static let service = Bundle.main.bundleIdentifier ?? "de.holgerkrupp.mealplan"
+    private static let account = "mcp-loopback-bearer"
+    static func load() -> Data? { let query = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account, kSecReturnData: true] as CFDictionary; var result: CFTypeRef?; guard SecItemCopyMatching(query, &result) == errSecSuccess else { return nil }; return result as? Data }
+    static func save(_ data: Data) throws { delete(); let query = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account, kSecValueData: data] as CFDictionary; guard SecItemAdd(query, nil) == errSecSuccess else { throw MCPServerError.notAuthorized } }
+    static func delete() { let query = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account] as CFDictionary; SecItemDelete(query) }
 }
 
 private extension Bundle { var shortVersionString: String { object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown" } }

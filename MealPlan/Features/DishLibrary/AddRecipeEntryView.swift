@@ -61,7 +61,9 @@ struct AddRecipeEntryView: View {
                         Section {
                             TextField(String(localized: "https://example.com/recipe"), text: $linkText)
 #if os(iOS)
+#if os(iOS)
                                 .keyboardType(.URL)
+#endif
                                 .textInputAutocapitalization(.never)
 #endif
                                 .autocorrectionDisabled()

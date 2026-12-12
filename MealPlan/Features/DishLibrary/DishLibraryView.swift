@@ -82,6 +82,10 @@ private struct DishLibraryContent: View {
     @State private var importError: String?
     @State private var requestedDish: Dish?
     @State private var handoffSitePreview: SharedSitePreview?
+
+    private var importErrorPresented: Binding<Bool> {
+        Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })
+    }
     /// Owned by `DishLibraryView`; the menu bar's Find command sets it.
     @Binding private var isSearchPresented: Bool
     @State private var availableTags: [String] = []
@@ -503,7 +507,7 @@ private struct DishLibraryContent: View {
         }
         .alert(
             String(localized: "Couldn’t import recipes"),
-            isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })
+            isPresented: importErrorPresented
         ) {
             Button(String(localized: "OK"), role: .cancel) {}
         } message: {
