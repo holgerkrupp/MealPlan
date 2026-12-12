@@ -22,9 +22,8 @@ struct PasteRecipeSheet: View {
     @State private var pastedText = ""
     @State private var isRecognizing = false
     @State private var hasRecognized = false
-    @State private var name = ""
-    @State private var ingredients = ""
-    @State private var instructions = ""
+    @State private var recipe = ImportedRecipe(name: "")
+    @State private var errorMessage: String?
 
     private var hasText: Bool {
         !pastedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -40,7 +39,7 @@ struct PasteRecipeSheet: View {
                 }
 
                 if hasRecognized {
-                    reviewSection
+                    RecipeImportReviewFields(recipe: $recipe)
                 }
             }
             .formStyle(.grouped)
@@ -54,8 +53,13 @@ struct PasteRecipeSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Save"), action: save)
-                        .disabled(isRecognizing || !hasText)
+                        .disabled(isRecognizing || !hasRecognized || !hasText)
                 }
+            }
+            .alert(String(localized: "Couldn’t save recipe"), isPresented: Binding(
+                get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+            )) { Button(String(localized: "OK"), role: .cancel) {} } message: {
+                Text(errorMessage ?? String(localized: "Please try again."))
             }
         }
     }
@@ -89,20 +93,6 @@ struct PasteRecipeSheet: View {
         }
     }
 
-    private var reviewSection: some View {
-        Section {
-            TextField(String(localized: "Recipe name"), text: $name)
-            TextField(String(localized: "Ingredients, one per line"), text: $ingredients, axis: .vertical)
-                .lineLimit(5...14)
-            TextField(String(localized: "Method"), text: $instructions, axis: .vertical)
-                .lineLimit(5...14)
-        } header: {
-            Text(String(localized: "Review"))
-        } footer: {
-            Text("Check the split is right, then save. The dish opens for editing and is marked to review.")
-        }
-    }
-
     // MARK: - Work
 
     private func recognize() async {
@@ -111,37 +101,26 @@ struct PasteRecipeSheet: View {
         isRecognizing = true
         defer { isRecognizing = false }
         let draft = await RecipeExtractor.extract(from: text, source: .pastedText).preservingOriginal(text)
-        name = draft.name
-        ingredients = draft.ingredientLines.joined(separator: "\n")
-        instructions = draft.instructions
+        var imported = ImportedRecipe(name: draft.name)
+        imported.ingredientLines = draft.ingredientLines
+        imported.instructions = draft.instructions
+        recipe = imported
         hasRecognized = true
     }
 
     private func save() {
-        var recipe: ImportedRecipe
-        if hasRecognized {
-            recipe = ImportedRecipe(name: name.trimmingCharacters(in: .whitespacesAndNewlines))
-            recipe.ingredientLines = ingredients.components(separatedBy: .newlines)
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-            let method = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
-            // The review was emptied by hand: keep the pasted text rather than
-            // saving a dish with nothing in it.
-            recipe.instructions = method.isEmpty && recipe.ingredientLines.isEmpty
-                ? pastedText.trimmingCharacters(in: .whitespacesAndNewlines)
-                : method
-            if recipe.name.isEmpty { recipe.name = String(localized: "New dish") }
-        } else {
-            recipe = ScannedRecipeParser.importedRecipe(fromText: pastedText)
-        }
-        recipe.needsReview = true
-
-        let dish = DishBuilder.makeDish(
-            from: recipe,
-            household: appState.currentHousehold,
-            createdByName: appState.currentMemberName,
-            context: context
+        var reviewed = recipe.normalizedForImport()
+        if reviewed.name.isEmpty { reviewed.name = String(localized: "New dish") }
+        let plan = RecipeImportPlanner.plan(
+            [reviewed],
+            against: RecipeImportCommitter.existingDishes(in: appState.currentHousehold, context: context)
         )
+        let result = RecipeImportCommitter.commit(plan, household: appState.currentHousehold,
+            createdByName: appState.currentMemberName, context: context)
+        guard !result.persistenceFailed, let dish = result.dishes.first else {
+            errorMessage = result.summary
+            return
+        }
         SharedStore.reloadWidgets()
         dismiss()
         onCreate(dish)

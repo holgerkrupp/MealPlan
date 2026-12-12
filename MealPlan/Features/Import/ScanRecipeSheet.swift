@@ -24,13 +24,11 @@ struct ScanRecipeSheet: View {
     @State private var showingPDFPicker = false
     @State private var isScanning = false
     @State private var hasScanned = false
-    @State private var name = ""
-    @State private var ingredients = ""
-    @State private var instructions = ""
+    @State private var recipe = ImportedRecipe(name: "")
     @State private var errorMessage: String?
 
     private var hasContent: Bool {
-        !name.isEmpty || !ingredients.isEmpty || !instructions.isEmpty
+        !recipe.name.isEmpty || !recipe.ingredientLines.isEmpty || recipe.instructions != nil
     }
 
     var body: some View {
@@ -43,7 +41,7 @@ struct ScanRecipeSheet: View {
                 }
 
                 if hasContent {
-                    reviewSection
+                    RecipeImportReviewFields(recipe: $recipe)
                 } else if hasScanned && !isScanning {
                     Section {
                         Text("No readable text was found. Try again with more light or a straighter angle.")
@@ -115,21 +113,6 @@ struct ScanRecipeSheet: View {
         }
     }
 
-    @ViewBuilder
-    private var reviewSection: some View {
-        Section {
-            TextField(String(localized: "Recipe name"), text: $name)
-            TextField(String(localized: "Ingredients, one per line"), text: $ingredients, axis: .vertical)
-                .lineLimit(5...14)
-            TextField(String(localized: "Method"), text: $instructions, axis: .vertical)
-                .lineLimit(5...14)
-        } header: {
-            Text(String(localized: "Review"))
-        } footer: {
-            Text("Check the split is right, then save. The dish opens for editing and is marked to review.")
-        }
-    }
-
     // MARK: - Work
 
     private func scanPhotos(_ items: [PhotosPickerItem]) async {
@@ -153,30 +136,24 @@ struct ScanRecipeSheet: View {
             }
             guard !pages.isEmpty else { return }
             let draft = await RecipeExtractor.extract(from: pages.joined(separator: "\n\n"))
-            if name.isEmpty { name = draft.name }
-            ingredients = [ingredients, draft.ingredientLines.joined(separator: "\n")]
-                .filter { !$0.isEmpty }.joined(separator: "\n")
-            instructions = [instructions, draft.instructions]
-                .filter { !$0.isEmpty }.joined(separator: "\n\n")
+            if recipe.name.isEmpty { recipe.name = draft.name }
+            recipe.ingredientLines += draft.ingredientLines
+            recipe.instructions = [recipe.instructions, draft.instructions]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n").nilIfEmpty
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
     private func save() {
-        var recipe = ImportedRecipe(name: name.trimmingCharacters(in: .whitespacesAndNewlines))
-        recipe.ingredientLines = ingredients.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        recipe.instructions = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
-        recipe.needsReview = true
-
-        let dish = DishBuilder.makeDish(
-            from: recipe,
-            household: appState.currentHousehold,
-            createdByName: appState.currentMemberName,
-            context: context
-        )
+        let plan = RecipeImportPlanner.plan([recipe.normalizedForImport()], against:
+            RecipeImportCommitter.existingDishes(in: appState.currentHousehold, context: context))
+        let result = RecipeImportCommitter.commit(plan, household: appState.currentHousehold,
+            createdByName: appState.currentMemberName, context: context)
+        guard !result.persistenceFailed, let dish = result.dishes.first else {
+            errorMessage = result.summary
+            return
+        }
         SharedStore.reloadWidgets()
         dismiss()
         onCreate(dish)
