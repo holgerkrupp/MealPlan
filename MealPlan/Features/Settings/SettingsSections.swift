@@ -377,6 +377,18 @@ struct ConnectionsSettingsSection: View {
             } label: {
                 Label(String(localized: "Siri & Shortcuts"), systemImage: "waveform")
             }
+
+            #if os(macOS)
+            NavigationLink {
+                MCPSettingsView()
+            } label: {
+                LabeledContent {
+                    Text(MCPServer.shared.isRunning ? String(localized: "On") : String(localized: "Off"))
+                } label: {
+                    Label(String(localized: "AI assistants (MCP)"), systemImage: "point.3.connected.trianglepath.dotted")
+                }
+            }
+            #endif
         } header: {
             Text(String(localized: "Connections"))
         } footer: {
@@ -398,6 +410,51 @@ struct ConnectionsSettingsSection: View {
         return name
     }
 }
+
+#if os(macOS)
+@MainActor
+struct MCPSettingsView: View {
+    @State private var enabled = MCPServer.shared.hasCredential
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(String(localized: "Allow local AI assistant connections"), isOn: $enabled)
+                    .onChange(of: enabled) { _, value in
+                        do {
+                            if value { try MCPServer.shared.enable() }
+                            else { MCPServer.shared.revoke() }
+                            errorMessage = nil
+                        } catch { errorMessage = String(localized: "Could not start the local connection. Try again.") }
+                    }
+                LabeledContent(String(localized: "Status")) {
+                    Text(MCPServer.shared.isRunning ? String(localized: "Available on this Mac") : String(localized: "Off"))
+                        .foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("MealPlan shares only the explicitly selected household data through a local, read-only MCP connection. It never listens on the network.")
+            }
+
+            if MCPServer.shared.isRunning, let port = MCPServer.shared.port {
+                Section(String(localized: "Setup")) {
+                    Text("Use http://127.0.0.1:\(port)/mcp in a compatible local MCP client. The credential is stored in Keychain and is not shown in the app or logs.")
+                        .textSelection(.enabled)
+                    Button(String(localized: "Revoke credential"), role: .destructive) {
+                        MCPServer.shared.revoke()
+                        enabled = false
+                    }
+                    .buttonStyle(.glass)
+                }
+            }
+
+            if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(String(localized: "AI assistants (MCP)"))
+    }
+}
+#endif
 
 // MARK: - Siri
 

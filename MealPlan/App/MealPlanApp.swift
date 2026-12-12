@@ -135,6 +135,11 @@ struct MealPlanApp: App {
                         MealPlanSpotlightIndexer.scheduleReindex(context: container.mainContext)
                         await MealNotificationScheduler.shared.refreshFromStore(context: container.mainContext)
                         await calendarStore.start()
+                        #if os(macOS)
+                        if MCPServer.shared.hasCredential {
+                            try? MCPServer.shared.start()
+                        }
+                        #endif
                         #if os(iOS)
                         // The watch shows a flattened copy of the plan and the
                         // shopping list; from here on every save is pushed to
@@ -155,6 +160,10 @@ struct MealPlanApp: App {
                         )
                     }
                     .onChange(of: scenePhase) { _, phase in
+                        #if os(macOS)
+                        if phase == .background { MCPServer.shared.stop() }
+                        if phase == .active, MCPServer.shared.hasCredential { try? MCPServer.shared.start() }
+                        #endif
                         #if os(iOS)
                         HouseholdRecordSyncService.shared.setForegroundWorkAdmission(phase == .active)
                         #endif
