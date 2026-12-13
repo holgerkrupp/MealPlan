@@ -10,7 +10,7 @@
 		483FD9E0304AECEB000857EF /* SFSymbolSelector in Frameworks */ = {isa = PBXBuildFile; productRef = 483FD9DF304AECEB000857EF /* SFSymbolSelector */; };
 		489FB59F3044985000B8D666 /* ESADesignKit in Frameworks */ = {isa = PBXBuildFile; productRef = 489FB59E3044985000B8D666 /* ESADesignKit */; };
 		AB000000000000000000000D /* MealPlan/AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000E /* MealPlan/AppIcon.icon */; };
-		AB0000000000000000000010 /* MealPlan/Skills.skillsbundle in Resources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000011 /* MealPlan/Skills.skillsbundle */; };
+		AB0000000000000000000010 /* Skills.skillsbundle in Resources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000011 /* Skills.skillsbundle */; };
 		BB000000000000000000000C /* MealPlanWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000008 /* MealPlanWatch.app */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C0FFEE000000000000000101 /* CollaborationCore in Frameworks */ = {isa = PBXBuildFile; productRef = C0FFEE000000000000000201 /* CollaborationCore */; };
 		C0FFEE000000000000000102 /* CollaborationCloudKit in Frameworks */ = {isa = PBXBuildFile; productRef = C0FFEE000000000000000202 /* CollaborationCloudKit */; };
@@ -242,6 +242,7 @@
 			isa = PBXGroup;
 			children = (
 				AB000000000000000000000E /* MealPlan/AppIcon.icon */,
+				AB0000000000000000000011 /* Skills.skillsbundle */,
 			);
 			name = "Recovered References";
 			sourceTree = "<group>";
@@ -436,7 +437,7 @@
 		000000000000000140000000 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
-				AB0000000000000000000010 /* MealPlan/Skills.skillsbundle in Resources */,
+				AB0000000000000000000010 /* Skills.skillsbundle in Resources */,
 			);
 		};
 		BB0000000000000000000004 /* Resources */ = {
@@ -618,7 +619,7 @@
 				CODE_SIGN_ENTITLEMENTS = MealPlan/MealPlan.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "MealPlan/MealPlan-macOS.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 110;
+				CURRENT_PROJECT_VERSION = 120;
 				DEVELOPMENT_TEAM = 46D3VYP253;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -669,7 +670,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 2026.11;
+				MARKETING_VERSION = 2026.12;
 				PRODUCT_BUNDLE_IDENTIFIER = de.holgerkrupp.mealplan;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -696,7 +697,7 @@
 				CODE_SIGN_ENTITLEMENTS = MealPlan/MealPlan.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "MealPlan/MealPlan-macOS.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 110;
+				CURRENT_PROJECT_VERSION = 120;
 				DEVELOPMENT_TEAM = 46D3VYP253;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -747,7 +748,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 2026.11;
+				MARKETING_VERSION = 2026.12;
 				PRODUCT_BUNDLE_IDENTIFIER = de.holgerkrupp.mealplan;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -772,7 +773,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = MealPlanWatch/MealPlanWatch.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 110;
+				CURRENT_PROJECT_VERSION = 120;
 				DEVELOPMENT_TEAM = 46D3VYP253;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -782,7 +783,7 @@
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = de.holgerkrupp.mealplan;
 				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = NO;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 2026.11;
+				MARKETING_VERSION = 2026.12;
 				PRODUCT_BUNDLE_IDENTIFIER = de.holgerkrupp.mealplan.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -806,7 +807,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = MealPlanWatch/MealPlanWatch.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 110;
+				CURRENT_PROJECT_VERSION = 120;
 				DEVELOPMENT_TEAM = 46D3VYP253;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -816,7 +817,7 @@
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = de.holgerkrupp.mealplan;
 				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = NO;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
-				MARKETING_VERSION = 2026.11;
+				MARKETING_VERSION = 2026.12;
 				PRODUCT_BUNDLE_IDENTIFIER = de.holgerkrupp.mealplan.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -839,7 +840,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = MealPlanWidgets/MealPlanWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 110;
+				CURRENT_PROJECT_VERSION = 120;
 				DEVELOPMENT_TEAM = 46D3VYP253;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = MealPlanWidgets/Info.plist;
@@ -849,7 +850,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2026.11;
+				MARKETING_VERSION = 2026.12;
 				PRODUCT_BUNDLE_IDENTIFIER = de.holgerkrupp.mealplan.Widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -869,7 +870,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = MealPlanWidgets/MealPlanWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 110;
+				CURRENT_PROJECT_VERSION = 120;
 				DEVELOPMENT_TEAM = 46D3VYP253;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = MealPlanWidgets/Info.plist;
@@ -879,7 +880,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2026.11;
+				MARKETING_VERSION = 2026.12;
 				PRODUCT_BUNDLE_IDENTIFIER = de.holgerkrupp.mealplan.Widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -899,7 +900,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = MealPlanShareExtension/MealPlanShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 110;
+				CURRENT_PROJECT_VERSION = 120;
 				DEVELOPMENT_TEAM = 46D3VYP253;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = MealPlanShareExtension/Info.plist;
@@ -910,7 +911,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2026.11;
+				MARKETING_VERSION = 2026.12;
 				PRODUCT_BUNDLE_IDENTIFIER = de.holgerkrupp.mealplan.ShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -930,7 +931,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = MealPlanShareExtension/MealPlanShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 110;
+				CURRENT_PROJECT_VERSION = 120;
 				DEVELOPMENT_TEAM = 46D3VYP253;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = MealPlanShareExtension/Info.plist;
@@ -940,7 +941,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2026.11;
+				MARKETING_VERSION = 2026.12;
 				PRODUCT_BUNDLE_IDENTIFIER = de.holgerkrupp.mealplan.ShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;

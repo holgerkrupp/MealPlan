@@ -1264,6 +1264,12 @@
         }
       }
     },
+    "%lld fetched line(s) have no ingredient name, so they can’t replace your saved ingredients. You can still apply the other fields, open the source to check it, or edit the ingredients manually." : {
+
+    },
+    "%lld ingredient line(s) have no ingredient name, so the ingredient list may be incomplete." : {
+
+    },
     "%lld ingredients" : {
       "localizations" : {
         "da" : {
@@ -2614,6 +2620,12 @@
         }
       }
     },
+    "A name is enough to save a quick dish. Add ingredients and steps when you are ready." : {
+
+    },
+    "A name is enough. You can add recipe details later." : {
+
+    },
     "A new barcode. Name it once — this device remembers the name for the next scan." : {
       "localizations" : {
         "de" : {
@@ -3600,6 +3612,9 @@
         }
       }
     },
+    "Add an ingredient name" : {
+
+    },
     "Add an item" : {
       "localizations" : {
         "da" : {
@@ -4242,6 +4257,9 @@
         }
       }
     },
+    "Add recipe or dish" : {
+
+    },
     "Add recipe site" : {
       "localizations" : {
         "da" : {
@@ -4333,6 +4351,9 @@
           }
         }
       }
+    },
+    "Add step" : {
+
     },
     "Add tag" : {
       "localizations" : {
@@ -6156,6 +6177,9 @@
         }
       }
     },
+    "Append" : {
+
+    },
     "Apple Intelligence is still getting ready. Try again in a little while." : {
       "localizations" : {
         "de" : {
@@ -7821,6 +7845,9 @@
         }
       }
     },
+    "Bullets and numbered prefixes are optional. Commas in quantities stay intact." : {
+
+    },
     "Bundled values are read-only defaults. Disable one locally or add a household value; bundled updates never overwrite those choices." : {
       "localizations" : {
         "de" : {
@@ -9122,6 +9149,7 @@
       }
     },
     "Check the split is right, then save. The dish opens for editing and is marked to review." : {
+      "extractionState" : "stale",
       "localizations" : {
         "da" : {
           "stringUnit" : {
@@ -9682,6 +9710,7 @@
       }
     },
     "Choose which ingredient it means." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -12458,6 +12487,9 @@
         }
       }
     },
+    "Couldn’t save recipe" : {
+
+    },
     "Couldn’t save the backup" : {
       "localizations" : {
         "da" : {
@@ -12690,6 +12722,9 @@
           }
         }
       }
+    },
+    "Create a dish manually" : {
+
     },
     "Create a portable MealPlan backup yourself before a recovery, or keep one somewhere outside this device. Recovery also creates its own local safety checkpoint automatically." : {
       "localizations" : {
@@ -13758,6 +13793,9 @@
         }
       }
     },
+    "Delete step" : {
+
+    },
     "Delete this collection?" : {
       "localizations" : {
         "de" : {
@@ -13843,6 +13881,9 @@
           }
         }
       }
+    },
+    "Describe this step" : {
+
     },
     "Descriptive ingredient match" : {
       "localizations" : {
@@ -15063,6 +15104,7 @@
       }
     },
     "e.g. Spaghetti Bolognese" : {
+      "extractionState" : "stale",
       "localizations" : {
         "da" : {
           "stringUnit" : {
@@ -15884,6 +15926,9 @@
         }
       }
     },
+    "Enter a valid http or https link." : {
+
+    },
     "Enter a valid website address." : {
       "localizations" : {
         "da" : {
@@ -15935,6 +15980,9 @@
           }
         }
       }
+    },
+    "Enter an ingredient name, such as “200 g flour”." : {
+
     },
     "Enter values per serving" : {
       "localizations" : {
@@ -20440,6 +20488,7 @@
       }
     },
     "Household standard" : {
+      "extractionState" : "stale",
       "localizations" : {
         "da" : {
           "stringUnit" : {
@@ -20694,6 +20743,9 @@
           }
         }
       }
+    },
+    "https://example.com/recipe" : {
+
     },
     "I couldn't find a matching dish." : {
       "localizations" : {
@@ -21175,6 +21227,9 @@
           }
         }
       }
+    },
+    "Import a recipe file" : {
+
     },
     "Import from %@" : {
       "localizations" : {
@@ -22162,6 +22217,9 @@
           }
         }
       }
+    },
+    "Insert step below" : {
+
     },
     "Inside the fridge" : {
       "localizations" : {
@@ -25142,6 +25200,9 @@
         }
       }
     },
+    "MealPlan only reads the link after you choose Continue." : {
+
+    },
     "MealPlan recipe" : {
       "localizations" : {
         "de" : {
@@ -25935,6 +25996,9 @@
         }
       }
     },
+    "More recipe details" : {
+
+    },
     "more than one possible match" : {
       "localizations" : {
         "de" : {
@@ -25974,6 +26038,9 @@
           }
         }
       }
+    },
+    "Move down" : {
+
     },
     "Move this household to Recently Deleted?" : {
       "localizations" : {
@@ -26050,6 +26117,9 @@
           }
         }
       }
+    },
+    "Move up" : {
+
     },
     "Moved to “%@”: %lld planned meals, %lld cooked entries, %lld template slots, %lld routines." : {
       "localizations" : {
@@ -27203,6 +27273,9 @@
           }
         }
       }
+    },
+    "No ingredient name" : {
+
     },
     "No ingredients added yet." : {
       "localizations" : {
@@ -30286,6 +30359,9 @@
         }
       }
     },
+    "One ingredient per line" : {
+
+    },
     "One item per line, for example “500 g Mehl”. Bullets and checkboxes from a copied list are ignored." : {
       "localizations" : {
         "de" : {
@@ -30341,6 +30417,9 @@
           }
         }
       }
+    },
+    "One step per line" : {
+
     },
     "One-time purchase" : {
       "localizations" : {
@@ -32024,6 +32103,18 @@
         }
       }
     },
+    "Paste ingredients" : {
+
+    },
+    "Paste list" : {
+
+    },
+    "Paste or enter a recipe link" : {
+
+    },
+    "Paste recipe text" : {
+
+    },
     "Pause" : {
       "localizations" : {
         "da" : {
@@ -32996,6 +33087,7 @@
       }
     },
     "Pieces" : {
+      "extractionState" : "stale",
       "localizations" : {
         "da" : {
           "stringUnit" : {
@@ -36642,6 +36734,7 @@
       }
     },
     "Recipe yield" : {
+      "extractionState" : "stale",
       "localizations" : {
         "da" : {
           "stringUnit" : {
@@ -39252,6 +39345,9 @@
         }
       }
     },
+    "Review the highlighted ingredient lines before adding them." : {
+
+    },
     "Review the source carefully before applying changes." : {
       "localizations" : {
         "de" : {
@@ -40976,6 +41072,9 @@
           }
         }
       }
+    },
+    "Search for a recipe" : {
+
     },
     "Search for an ingredient to start tracking it. Only what you choose to track is listed here — no need for a complete stock-take." : {
       "localizations" : {
@@ -44402,6 +44501,9 @@
         }
       }
     },
+    "Start with a recipe" : {
+
+    },
     "Started a %lld minute timer." : {
       "localizations" : {
         "de" : {
@@ -44618,7 +44720,11 @@
         }
       }
     },
+    "Step actions" : {
+
+    },
     "Steps, notes, anything…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "da" : {
           "stringUnit" : {
@@ -46753,6 +46859,9 @@
         }
       }
     },
+    "The fetched ingredients are missing ingredient names, so your saved ingredients were kept and nothing was changed. Turn off “Use fetched ingredients” to apply the other changes, or edit the ingredients manually." : {
+
+    },
     "The fridge light is coming on" : {
       "localizations" : {
         "de" : {
@@ -46792,6 +46901,9 @@
           }
         }
       }
+    },
+    "The ingredient lines contain only amounts or units, without ingredient names. They can’t replace saved ingredients." : {
+
     },
     "The last ingredient merge could not be reversed." : {
       "localizations" : {
@@ -47289,6 +47401,7 @@
       }
     },
     "The spelling “(pendingRawName)” is close to an existing ingredient. Your recipe wording will remain unchanged." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -50645,6 +50758,7 @@
       }
     },
     "Use (candidate.name)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -50701,6 +50815,7 @@
       }
     },
     "Use an existing ingredient?" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -53462,6 +53577,7 @@
       }
     },
     "Yield label (optional)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
